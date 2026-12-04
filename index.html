@@ -360,51 +360,67 @@ VISTAS.mas = async app => {
 // =====================================================================
 //  INICIO
 // =====================================================================
+let mesTablero = null;
+const mesMas = (m, n) => { const d = new Date(m + '-15T12:00'); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0,7); };
 VISTAS.inicio = async app => {
-  const mesIni = mesActual() + '-01';
-  const d5 = new Date(); d5.setDate(1); d5.setMonth(d5.getMonth() - 4); const desde5 = d5.toISOString().slice(0,7) + '-01';
-  const [rev, borr, gm, meses, prodMes, consMes, stock] = await Promise.all([
+  const mesHoy = mesActual(), mesSel = mesTablero && mesTablero <= mesHoy ? mesTablero : mesHoy, esHoy = mesSel === mesHoy;
+  const mesIni = mesSel + '-01', mesFin = mesMas(mesSel, 1) + '-01';
+  const desde5 = mesMas(mesSel, -4) + '-01';
+  const nombreMes = new Date(mesIni + 'T12:00').toLocaleDateString('es-AR', esHoy ? { month:'long' } : { month:'long', year:'numeric' });
+  setPrint('Tablero de producción', () => [['Mes', nombreMes]]);
+  const [rev, borr, gm, meses, prodMes, consMes, stock, compMes] = await Promise.all([
     fetchAll(() => sb.from('v_revision_precios').select('item_id,codigo,nombre,tipo,unidad,dias,fecha,costo_usd,origen,control_valor')),
     sb.from('partidas').select('id,nro,fecha,producto_id').eq('estado','borrador').order('fecha'),
     sb.from('gastos_mes').select('periodo').eq('periodo', mesIni).maybeSingle(),
-    sb.from('v_mes_produccion').select('*').gte('periodo', desde5).order('periodo'),
+    sb.from('v_mes_produccion').select('*').gte('periodo', desde5).lte('periodo', mesIni).order('periodo'),
     sb.from('v_prod_mes_producto').select('*').eq('periodo', mesIni).order('litros', { ascending:false }).limit(10),
-    sb.from('v_consumo_mes_base').select('*').eq('periodo', mesIni).order('usd', { ascending:false }).limit(10),
-    fetchAll(() => sb.from('v_stock_base').select('*').order('nombre')) ]);
-  const borradores = chk(borr), M = chk(meses), PM = chk(prodMes), CM = chk(consMes);
+    fetchAll(() => sb.from('v_consumo_mes_base').select('*').eq('periodo', mesIni).order('usd', { ascending:false })),
+    fetchAll(() => sb.from('v_stock_base').select('*').order('nombre')),
+    fetchAll(() => sb.from('compras').select('id,total_usd').gte('fecha', mesIni).lt('fecha', mesFin)) ]);
+  const borradores = chk(borr), M = chk(meses), PM = chk(prodMes), CMall = consMes, CM = CMall.slice(0, 10);
+  const totInsumos = CMall.reduce((s, c) => s + Number(c.usd || 0), 0), totCompras = compMes.reduce((s, c) => s + Number(c.total_usd || 0), 0);
   const [gfMes, gfTot, gfConc] = await Promise.all([sb.from('gastos_fabrica').select('*').eq('periodo', mesIni).order('id'), sb.from('v_gastos_fabrica_mes').select('*').eq('periodo', mesIni).maybeSingle(), conceptosGasto()]);
   const GFm = chk(gfMes), GFt = gfTot.data, gcm = Object.fromEntries(gfConc.map(c => [c.id, c]));
   const puedeCtrl = can('precios') || can('compras');
   const viejos = rev.filter(r => r.tipo !== 'interno' && r.control_valor !== false && (r.dias == null || r.dias > 60)).sort((a,b) => (b.dias ?? 99999) - (a.dias ?? 99999));
   const neg = stock.filter(r => r.stock < 0);
-  const lista5 = []; for (let i = 4; i >= 0; i--) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); lista5.push(d.toISOString().slice(0,7) + '-01'); }
+  const lista5 = []; for (let i = 4; i >= 0; i--) lista5.push(mesMas(mesSel, -i) + '-01');
   const porMes = Object.fromEntries(M.map(x => [x.periodo, x]));
   const mesAct = porMes[mesIni] || { partidas:0, litros:0 };
   const nomMes = p => new Date(p + 'T12:00').toLocaleDateString('es-AR', { month:'short', year:'2-digit' });
   const barras = (rows, val, fmt, lab) => { const mx = Math.max(...rows.map(val), 1);
     return rows.map(r => `<div class="barra"><span class="nm" title="${esc(lab(r))}">${esc(lab(r))}</span><span class="bg"><span class="fg" style="display:block;width:${(val(r)/mx*100).toFixed(1)}%"></span></span><span class="v">${fmt(val(r))}</span></div>`).join(''); };
-  const nombreMes = new Date().toLocaleDateString('es-AR', { month:'long' });
 
   app.innerHTML = `
     <div class="hero"><img src="logo.png" alt="Üxell"><div><div class="t">Tablero de producción${!['compras','precios','recetas','produccion','gastos'].some(can) ? ' <span class="badge b-gray" style="vertical-align:middle">Solo consulta</span>' : ''}</div><div class="s">Hola ${esc(S.perfil.nombre || '')} · ${new Date().toLocaleDateString('es-AR', { weekday:'long', day:'numeric', month:'long' })}</div><div class="s" style="font-size:11px;opacity:.7;margin-top:4px">Powered by Facundo Maneglia</div></div></div>
+    <div class="bar noprint" style="margin-bottom:10px;align-items:center">
+      <b>Mes a visualizar</b>
+      <button class="btn sec sm" id="mPrev" title="Mes anterior">◀</button>
+      <input type="month" id="mesTab" value="${mesSel}" max="${mesHoy}" style="max-width:180px">
+      <button class="btn sec sm" id="mNext" title="Mes siguiente" ${esHoy ? 'disabled' : ''}>▶</button>
+      ${esHoy ? '' : '<button class="btn sm" id="mHoy">Volver al mes actual</button>'}
+      ${esHoy ? '' : `<span class="badge b-warn">Viendo ${esc(nombreMes)}</span>`}
+    </div>
     <div class="grid" style="margin-bottom:12px">
-      <div class="kpi"><div class="l">Litros fabricados en ${nombreMes}</div><div class="v">${nf(mesAct.litros,0)}</div><div class="l">${mesAct.partidas} partidas</div></div>
-      <div class="kpi"><div class="l">Promedio últimos 5 meses</div><div class="v">${nf(lista5.reduce((s,p) => s + Number(porMes[p]?.litros||0), 0) / 5, 0)}</div><div class="l">litros por mes</div></div>
+      <div class="kpi"><div class="l">Litros fabricados en ${nombreMes}</div><div class="v">${nf(mesAct.litros,0)}</div><div class="l">${mesAct.partidas} partidas${Number(mesAct.horas) > 0 ? ' · ' + nf(mesAct.horas, 1) + ' horas hombre' : ''}</div></div>
+      <div class="kpi"><div class="l">Promedio de los 5 meses</div><div class="v">${nf(lista5.reduce((s,p) => s + Number(porMes[p]?.litros||0), 0) / 5, 0)}</div><div class="l">litros por mes (${nomMes(lista5[0])} a ${nomMes(lista5[4])})</div></div>
+      <div class="kpi"><div class="l">Insumos consumidos en ${nombreMes}</div><div class="v">${usd(totInsumos, 0)}</div><div class="l">${mesAct.litros > 0 ? usd(totInsumos / mesAct.litros, 3) + ' por litro' : '—'}</div></div>
+      <div class="kpi"><div class="l">Compras de MP en ${nombreMes}</div><div class="v">${usd(totCompras, 0)}</div><div class="l">${compMes.length} compras</div></div>
       <div class="kpi"><div class="l">Precios con más de 60 días</div><div class="v" style="color:${viejos.length ? 'var(--bad)' : 'var(--ok)'}">${viejos.length}</div><div class="l">insumos y envases</div></div>
       <div class="kpi"><div class="l">Dólar BNA</div><div class="v">${S.dolar ? ars(S.dolar,0) : '—'}</div><div class="l">${fd(S.dolarFecha)}</div></div>
     </div>
     ${S.dolarFecha !== hoy() ? `<div class="alert info">El dólar cargado es del ${fd(S.dolarFecha)}. <a href="#" id="actDolar">Actualizar dólar de hoy</a></div>` : ''}
     ${borradores.length ? `<div class="alert">Hay ${borradores.length} partida(s) en borrador sin cerrar: ${borradores.map(b => `<a href="#produccion" data-p="${b.id}">#${b.nro}</a>`).join(', ')}</div>` : ''}
-    ${!gm.data && new Date().getDate() > 25 ? `<div class="alert info">Todavía no se cargaron los Gastos directos de Fábrica de ${nombreMes}. <a href="#gastos">Cargarlos</a></div>` : ''}
+    ${esHoy && !gm.data && new Date().getDate() > 25 ? `<div class="alert info">Todavía no se cargaron los Gastos directos de Fábrica de ${nombreMes}. <a href="#gastos">Cargarlos</a></div>` : ''}
     <div class="row noprint" style="margin-bottom:12px">
       ${can('compras') ? '<button class="btn" onclick="location.hash=\'compras\';setTimeout(()=>nuevaCompra(),300)">+ Nueva compra</button>' : ''}
       ${can('produccion') ? '<button class="btn" onclick="location.hash=\'produccion\';setTimeout(()=>editorPartida(null),300)">+ Registro de Producción</button>' : ''}
       <button class="btn sec" onclick="informe='costos';location.hash='informes'">Lista de costos</button>
     </div>
     <div class="dash">
-      <div class="card full"><h2>Litros fabricados · últimos 5 meses</h2><div class="chartbox" style="height:230px"><canvas id="chMeses"></canvas></div></div>
+      <div class="card full"><h2>Litros fabricados · ${esHoy ? 'últimos 5 meses' : '5 meses hasta ' + esc(nombreMes)}</h2><div class="chartbox" style="height:230px"><canvas id="chMeses"></canvas></div></div>
       <div class="card"><h2>Productos más producidos en ${nombreMes}</h2>
-        ${PM.length ? barras(PM, r => Number(r.litros), v => nf(v,0) + ' lt', r => (S.itemById[r.producto_id]?.codigo || '') + ' · ' + (S.itemById[r.producto_id]?.nombre || '')) : '<p class="muted small">Todavía no hay partidas cerradas este mes.</p>'}</div>
+        ${PM.length ? barras(PM, r => Number(r.litros), v => nf(v,0) + ' lt', r => (S.itemById[r.producto_id]?.codigo || '') + ' · ' + (S.itemById[r.producto_id]?.nombre || '')) : '<p class="muted small">No hay partidas cerradas en ${esc(nombreMes)}.</p>'}</div>
       <div class="card"><h2>Materias primas más utilizadas en ${nombreMes}</h2>
         ${CM.length ? `<div class="minitw"><table><thead><tr><th>Materia prima</th><th class="n">Cantidad</th><th class="n">U$S</th></tr></thead><tbody>${CM.map(c =>
           `<tr><td><b>${esc(c.nombre)}</b> <span class="small muted">${esc(c.codigos)}</span></td><td class="n">${nf(c.cantidad,0)} ${esc(c.unidad||'')}</td><td class="n">${nf(c.usd,0)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Todavía no hay consumos este mes.</p>'}</div>
@@ -413,11 +429,11 @@ VISTAS.inicio = async app => {
           ${GFm.sort((a, b) => (gcm[a.concepto_id]?.orden ?? 999) - (gcm[b.concepto_id]?.orden ?? 999)).map(g => `<tr><td><b>${esc(gcm[g.concepto_id]?.nombre)}</b>${g.detalle ? ` <span class="small muted">${esc(g.detalle)}</span>` : ''}</td><td class="n">${nf(g.importe_ars,0)}</td><td class="n">${pctTxt(g.pct_asignacion)}</td><td class="n">${nf(g.importe_asignado_ars,0)}</td></tr>`).join('')}
           <tr><td><b>TOTAL</b></td><td class="n"><b>${nf(GFt?.total_ars,0)}</b></td><td></td><td class="n"><b>${nf(GFt?.asignado_ars,0)}</b></td></tr></tbody></table></div>
           <p class="small" style="margin:6px 0 0">Por litro: <b>${GFt?.ars_lt ? ars(GFt.ars_lt, 2) : '—'}</b>${GFt?.usd_lt ? ' · ' + usd(GFt.usd_lt, 4) : ''} · <a href="#gastos">Ver / cargar</a></p>`
-          : `<p class="muted small">Todavía no se cargaron gastos este mes. <a href="#gastos">Cargar Gastos directos de Fábrica</a></p>`}</div>
-      <div class="card"><h2>Precios con más de 60 días sin actualizar <span class="badge b-bad">${viejos.length}</span></h2>
+          : `<p class="muted small">No hay gastos cargados en ${esc(nombreMes)}. <a href="#gastos">Cargar Gastos directos de Fábrica</a></p>`}</div>
+      <div class="card"><h2>Precios con más de 60 días sin actualizar ${esHoy ? '' : '<span class="small muted">(hoy)</span> '}<span class="badge b-bad">${viejos.length}</span></h2>
         ${viejos.length ? `<div class="minitw"><table><thead><tr><th>Insumo / envase</th><th class="n">U$S</th><th>Última valuación</th>${puedeCtrl ? '<th title="Destildar si es un producto viejo o que ya no se compra">Controlar</th><th></th>' : ''}</tr></thead><tbody>${viejos.map(r => `<tr class="click" data-v="${r.item_id}"><td><b>${esc(r.codigo)}</b> <span class="small">${esc(r.nombre)}</span></td><td class="n">${nf(r.costo_usd,3)}</td><td class="nowrap">${r.fecha ? fd(r.fecha) : ''} ${edadBadge(r.dias)}</td>${puedeCtrl ? `<td style="text-align:center"><input type="checkbox" checked data-nc="${r.item_id}" style="width:auto" title="Destildar: deja de controlar la antigüedad de este precio"></td><td><button class="btn ghost sm" data-ed="${r.item_id}" title="Editar materia prima">✎</button></td>` : ''}</tr>`).join('')}</tbody></table></div>
           ${puedeCtrl ? '<p class="small muted" style="margin:6px 0 0">Destildá <b>Controlar</b> en los productos viejos o que ya no se compran: salen de esta lista. Para volver a activarlos: Precios → "Ver también sin control de valor".</p>' : ''}` : '<p class="small" style="color:var(--ok)">Todos los precios están actualizados ✅</p>'}</div>
-      <div class="card"><h2>Stock de materias primas ${neg.length ? `<span class="badge b-bad">${neg.length} negativos</span>` : ''}</h2>
+      <div class="card"><h2>Stock de materias primas ${esHoy ? '' : '<span class="small muted">(hoy)</span> '}${neg.length ? `<span class="badge b-bad">${neg.length} negativos</span>` : ''}</h2>
         <input id="qStock" placeholder="Buscar materia prima…" style="margin-bottom:6px">
         <div class="minitw" id="tbStock"></div>
         <p class="small muted" style="margin:6px 0 0">${stock.some(r => r.tiene_inicial) ? '' : 'Todavía no se cargó el stock inicial: los saldos no son confiables. '}<a href="#stock">Ver stock completo</a></p></div>
@@ -438,6 +454,11 @@ VISTAS.inicio = async app => {
       <td>${!r.tiene_inicial ? '<span class="badge b-gray">sin inicial</span>' : r.stock < 0 ? '<span class="badge b-bad">negativo</span>' : r.stock_minimo && r.stock < r.stock_minimo ? '<span class="badge b-warn">bajo mín.</span>' : '<span class="badge b-ok">ok</span>'}</td></tr>`).join('')}</tbody></table>`;
     $$('[data-s]', app).forEach(tr => tr.onclick = () => fichaBase(Number(tr.dataset.s))); };
   $('#qStock', app).oninput = drawStock; drawStock();
+  const irMes = m => { mesTablero = m && m < mesHoy ? m : null; VISTAS.inicio(app); };
+  $('#mesTab', app).onchange = e => { if (e.target.value) irMes(e.target.value); };
+  $('#mPrev', app).onclick = () => irMes(mesMas(mesSel, -1));
+  $('#mNext', app).onclick = () => irMes(mesMas(mesSel, 1));
+  if ($('#mHoy', app)) $('#mHoy', app).onclick = () => irMes(null);
   $$('[data-v]', app).forEach(tr => tr.onclick = e => { if (e.target.closest('[data-nc],[data-ed]')) return; fichaPrecio(Number(tr.dataset.v), () => VISTAS.inicio(app)); });
   $$('[data-nc]', app).forEach(c => c.onchange = () => guard(async () => { await setControl(c.dataset.nc, c.checked); if (!c.checked) VISTAS.inicio(app); }));
   $$('[data-ed]', app).forEach(b => b.onclick = e => { e.stopPropagation(); editarItem(Number(b.dataset.ed), null, () => VISTAS.inicio(app)); });
