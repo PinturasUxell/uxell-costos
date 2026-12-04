@@ -122,7 +122,21 @@ tr.click:hover td{background:#faf8fe}
   #printHead .ph-f{margin-top:6px;font-size:11px;border:1px solid #ccc;border-radius:6px;padding:6px 8px}
   .bar,.noprint,.seg{display:none!important}
   canvas{max-width:100%!important}
+  body{font-size:10.5px}
+  td,th{padding:3px 5px}
+  .card{break-inside:auto;padding:8px 10px;margin-bottom:8px}
+  .kpi{break-inside:avoid}
+  tr{break-inside:avoid}
+  h1,h2,h3{break-after:avoid}
+  .minitw{max-height:none;overflow:visible}
+  #app input[type=checkbox][data-nc],#app [data-ed],#app #qStock,#app [data-aj],#app [data-ei],#app [data-eb]{display:none!important}
+  .print-chart{page:apaisada;break-before:page;break-after:page;break-inside:avoid;border:0!important}
+  .print-chart,.print-chart .chartbox{width:1027px!important;max-width:none!important}
+  .dash{display:block!important}
+  .dash>.card{margin-bottom:8px!important}
 }
+.mide-ancho table{width:max-content!important}
+.mide-ancho td,.mide-ancho th{max-width:240px;white-space:normal}
 .dash{display:grid;gap:12px;grid-template-columns:1fr}
 @media(min-width:900px){.dash{grid-template-columns:1fr 1fr}.dash .full{grid-column:1/-1}}
 .dash .card{margin:0}
@@ -350,7 +364,35 @@ function imprimir(){
   $('#printHead').innerHTML = `<div class="ph-band"><img src="logo-claro.png" alt="Üxell"><div><div class="ph-t">${esc(PRINT.titulo)}</div>
     <div class="ph-s">Emitido el ${fd(hoy())} ${new Date().toLocaleTimeString('es-AR', { hour:'2-digit', minute:'2-digit' })} · ${esc(S.perfil?.nombre || '')} · Dólar BNA ${S.dolar ? nf(S.dolar,2) : '—'}</div></div></div>
     ${f.length ? `<div class="ph-f"><b>Filtros:</b> ${f.map(([k, v]) => `${esc(k)}: <b>${esc(v)}</b>`).join(' · ')}</div>` : ''}`;
-  setTimeout(() => window.print(), 50);
+  setTimeout(() => { prepararImpresion(); window.print(); }, 50);
+}
+
+// Elige vertical u horizontal según el ancho real de las tablas, achica si hace falta
+// y manda cada gráfico a una hoja horizontal completa.
+const HOJA = { vert: 718, horiz: 1047, alto: 650 };  // px útiles de una A4 con márgenes de 10 mm
+function prepararImpresion(){
+  const app = $('#app'), restaurar = [];
+  const visibles = sel => $$(sel, app).filter(e => e.offsetParent !== null);
+  app.classList.add('mide-ancho');
+  const anchos = visibles('.tw, .minitw').map(tw => { const t = $('table', tw); return { tw, w: t ? t.scrollWidth : 0 }; });
+  app.classList.remove('mide-ancho');
+  const nat = Math.max(0, ...anchos.map(a => a.w));
+  let horizontal = nat > HOJA.vert / 0.85;
+  const util = horizontal ? HOJA.horiz : HOJA.vert;
+  anchos.forEach(({ tw, w }) => { if (w > util) { const z = Math.max(0.55, util / w); restaurar.push(() => tw.style.zoom = ''); tw.style.zoom = z; } });
+  // gráficos: hoja horizontal entera
+  const graficos = visibles('canvas').map(c => ({ c, ch: window.Chart && Chart.getChart(c) })).filter(x => x.ch);
+  graficos.forEach(({ c, ch }) => {
+    const box = c.closest('.chartbox') || c.parentElement, card = c.closest('.card');
+    const cont = card && !$('table', card) ? card : box;
+    cont.classList.add('print-chart'); const prev = box.getAttribute('style') || '';
+    box.style.width = (HOJA.horiz - 20) + 'px'; box.style.height = (HOJA.alto - (cont === card ? 40 : 0)) + 'px';
+    ch.resize(HOJA.horiz - 20, HOJA.alto - (cont === card ? 40 : 0));
+    restaurar.push(() => { cont.classList.remove('print-chart'); box.setAttribute('style', prev); ch.resize(); });
+  });
+  let st = $('#printStyle'); if (!st) { st = document.createElement('style'); st.id = 'printStyle'; document.head.appendChild(st); }
+  st.textContent = `@page{size:A4 ${horizontal ? 'landscape' : 'portrait'};margin:10mm}@page apaisada{size:A4 landscape;margin:10mm}`;
+  window.addEventListener('afterprint', () => { restaurar.forEach(f => f()); st.textContent = '@page{size:A4;margin:10mm}'; }, { once:true });
 }
 
 VISTAS.mas = async app => {
@@ -421,7 +463,7 @@ VISTAS.inicio = async app => {
     <div class="dash">
       <div class="card full"><h2>Litros fabricados · ${esHoy ? 'últimos 5 meses' : '5 meses hasta ' + esc(nombreMes)}</h2><div class="chartbox" style="height:230px"><canvas id="chMeses"></canvas></div></div>
       <div class="card"><h2>Productos más producidos en ${nombreMes}</h2>
-        ${PM.length ? barras(PM, r => Number(r.litros), v => nf(v,0) + ' lt', r => (S.itemById[r.producto_id]?.codigo || '') + ' · ' + (S.itemById[r.producto_id]?.nombre || '')) : '<p class="muted small">No hay partidas cerradas en ${esc(nombreMes)}.</p>'}</div>
+        ${PM.length ? barras(PM, r => Number(r.litros), v => nf(v,0) + ' lt', r => (S.itemById[r.producto_id]?.codigo || '') + ' · ' + (S.itemById[r.producto_id]?.nombre || '')) : `<p class="muted small">No hay partidas cerradas en ${esc(nombreMes)}.</p>`}</div>
       <div class="card"><h2>Materias primas más utilizadas en ${nombreMes}</h2>
         ${CM.length ? `<div class="minitw"><table><thead><tr><th>Materia prima</th><th class="n">Cantidad</th><th class="n">U$S</th></tr></thead><tbody>${CM.map(c =>
           `<tr><td><b>${esc(c.nombre)}</b> <span class="small muted">${esc(c.codigos)}</span></td><td class="n">${nf(c.cantidad,0)} ${esc(c.unidad||'')}</td><td class="n">${nf(c.usd,0)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Todavía no hay consumos este mes.</p>'}</div>
@@ -905,9 +947,13 @@ async function editorReceta(prodId, onDone){
 // =====================================================================
 let mesProd = mesActual(), modoProd = 'mes';
 let perProd = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 2); return { d: d.toISOString().slice(0,10), h: hoy() }; })();
+let tabProd = 'reg';
+const tabsProd = () => `<div class="seg" id="tabP" style="margin-bottom:10px"><button data-tp="reg" class="${tabProd === 'reg' ? 'on' : ''}">Registro de Producción</button><button data-tp="plan" class="${tabProd === 'plan' ? 'on' : ''}">📋 Plan de Producción</button></div>`;
+const bindTabsProd = app => $$('#tabP button', app).forEach(b => b.onclick = () => { tabProd = b.dataset.tp; VISTAS.produccion(app); });
 VISTAS.produccion = async app => {
+  if (tabProd === 'plan') return planesProduccion(app);
   setPrint('Registro de Producción · Partidas fabricadas', () => [['Período', modoProd === 'mes' ? nomMesLargo(mesProd + '-01') : fd(perProd.d) + ' al ' + fd(perProd.h)], ['Búsqueda', V('#q')]]);
-  app.innerHTML = `<h1>Registro de Producción</h1>
+  app.innerHTML = `<h1>Registro de Producción</h1>${tabsProd()}
     <div class="bar"><div class="seg" id="modo"><button data-m="mes">Mes</button><button data-m="per">Período</button></div>
     <span id="selMes"><input type="month" id="mes" value="${mesProd}" style="max-width:180px"></span>
     <span id="selPer" class="row" style="gap:6px;flex:0 1 auto"><input type="date" id="pd" value="${perProd.d}" style="max-width:160px"><input type="date" id="ph" value="${perProd.h}" style="max-width:160px"></span>
@@ -946,30 +992,212 @@ VISTAS.produccion = async app => {
   $('#mes', app).onchange = () => guard(draw); $('#pd', app).onchange = () => guard(draw); $('#ph', app).onchange = () => guard(draw); $('#q', app).oninput = () => guard(draw);
   const n = $('#nueva', app); if (n) n.onclick = () => editorPartida(null);
   $('#xlsMes', app).onclick = () => guard(() => { const R = rango(); return excelProduccion(R.d, R.h, R.txt, modoProd === 'mes' ? mesProd : (perProd.d + '_a_' + perProd.h)); });
-  VISTAS._reloadProd = draw;
+  VISTAS._reloadProd = draw; bindTabsProd(app);
   await draw();
 };
 
-async function editorPartida(id){
+let filtroPlan = { q:'', estado:'pendiente' };
+async function planesProduccion(app){
+  setPrint('Plan de Producción · listado', () => [['Estado', $('#est') ? selTxt('#est') : ''], ['Búsqueda', V('#q')]]);
+  const puede = can('produccion');
+  app.innerHTML = `<h1>Registro de Producción</h1>${tabsProd()}
+    <div class="alert info small">El <b>Plan de Producción</b> es la orden para la planta: producto, cantidad a fabricar e insumos en su <b>orden de incorporación</b>, sin costos. Se imprime con lugar para anotar a mano lo realmente usado y lo envasado, y después sirve para cargar el Registro de Producción.</div>
+    <div class="bar"><select id="est" style="max-width:200px"><option value="pendiente">Pendientes</option><option value="realizado">Realizados</option><option value="anulado">Anulados</option><option value="">Todos</option></select>
+    <input class="grow" id="q" placeholder="Buscar producto, nº de plan o lote…" value="${esc(filtroPlan.q)}">
+    ${puede ? '<button class="btn" id="nuevo">+ Nuevo plan</button>' : ''}<button class="btn sec" onclick="imprimir()">Imprimir listado</button></div>
+    <div class="card"><div class="tw" id="tabla"></div></div>`;
+  $('#est', app).value = filtroPlan.estado; bindTabsProd(app);
+  const draw = async () => {
+    filtroPlan = { q: $('#q', app).value, estado: $('#est', app).value };
+    let rows = await fetchAll(() => { let q = sb.from('planes_produccion').select('*').order('id', { ascending:false }); if (filtroPlan.estado) q = q.eq('estado', filtroPlan.estado); return q; });
+    const t = filtroPlan.q.trim().toUpperCase();
+    if (t) rows = rows.filter(r => { const i = S.itemById[r.producto_id] || {}; return (r.id + ' ' + (r.lote || '') + ' ' + i.codigo + ' ' + i.nombre).toUpperCase().includes(t); });
+    const badge = e => ({ pendiente:'<span class="badge b-warn">Pendiente</span>', realizado:'<span class="badge b-ok">Realizado</span>', anulado:'<span class="badge b-gray">Anulado</span>' }[e]);
+    $('#tabla', app).innerHTML = rows.length ? `<table><thead><tr><th>Plan Nº</th><th>Fecha</th><th>Producto</th><th class="n">Cantidad a producir</th><th>Lote</th><th class="hm">Responsable</th><th>Estado</th><th class="noprint"></th></tr></thead><tbody>
+      ${rows.map(r => { const i = S.itemById[r.producto_id] || {}; return `<tr class="click" data-id="${r.id}"><td><b>${r.id}</b></td><td class="nowrap">${fd(r.fecha)}</td><td><b>${esc(i.codigo)}</b> ${esc(i.nombre)}</td>
+        <td class="n">${nf(r.cantidad,0)} ${esc(i.unidad || 'LT')}</td><td>${esc(r.lote || '')}</td><td class="hm">${esc(r.responsable || '')}</td><td>${badge(r.estado)}</td>
+        <td class="noprint"><button class="btn ghost sm" data-pr="${r.id}" title="Imprimir">🖨 Imprimir</button></td></tr>`; }).join('')}</tbody></table>`
+      : `<p class="muted">No hay planes ${filtroPlan.estado ? 'en estado "' + filtroPlan.estado + '"' : ''}.${puede ? ' Tocá <b>+ Nuevo plan</b> para armar uno.' : ''}</p>`;
+    $$('tr[data-id]', app).forEach(tr => tr.onclick = e => { if (e.target.closest('[data-pr]')) return; editorPlan(Number(tr.dataset.id), draw); });
+    $$('[data-pr]', app).forEach(b => b.onclick = e => { e.stopPropagation(); guard(() => imprimirPlan(Number(b.dataset.pr))); });
+  };
+  $('#est', app).onchange = () => guard(draw); $('#q', app).oninput = () => guard(draw);
+  const n = $('#nuevo', app); if (n) n.onclick = () => editorPlan(null, draw);
+  await draw();
+}
+
+async function editorPlan(id, onDone){
+  let P, L = [];
+  if (id) {
+    P = chk(await sb.from('planes_produccion').select('*').eq('id', id).single());
+    L = chk(await sb.from('plan_lineas').select('*').eq('plan_id', id).order('orden').order('id')).map(l => ({ insumo_id: l.insumo_id, cantidad: Number(l.cantidad), orden: l.orden, nota: l.nota }));
+  } else {
+    const prod = await pickItem({ tipos:['producto','interno'], titulo:'Plan de Producción: ¿qué producto se va a fabricar?' });
+    if (!prod) return;
+    const rec = (await sb.from('recetas').select('*').eq('producto_id', prod.id).maybeSingle()).data;
+    const rl = rec ? chk(await sb.from('receta_lineas').select('*').eq('producto_id', prod.id).order('orden').order('id')) : [];
+    const usaOrden = rl.some(l => l.orden > 0) && new Set(rl.map(l => l.orden)).size === rl.length;
+    P = { fecha: hoy(), producto_id: prod.id, cantidad: rec ? Number(rec.cant_teorica) : 1000, estado: 'pendiente', _base: rec ? Number(rec.cant_teorica) : null };
+    L = rl.map((l, k) => ({ insumo_id: l.insumo_id, cantidad: Number(l.cantidad), orden: usaOrden ? l.orden : k + 1 }));
+    if (!rec) toast('Este producto no tiene receta cargada: agregá los insumos a mano', true);
+  }
+  const prod = S.itemById[P.producto_id] || {};
+  const ro = !can('produccion');
+  let receta = null;
+  modal(`<h2>Plan de Producción ${id ? 'Nº ' + id : '(nuevo)'}</h2><p style="margin-top:-6px"><b>${esc(prod.codigo)}</b> ${esc(prod.nombre)}</p>
+    <div class="row">
+      <div><label class="f">Fecha</label><input type="date" id="fecha" value="${P.fecha}" ${ro ? 'readonly' : ''}></div>
+      <div><label class="f"><b>Cantidad a producir (${esc(prod.unidad || 'LT')})</b></label><input inputmode="decimal" id="cant" value="${P.cantidad}" ${ro ? 'readonly' : ''} style="border-color:var(--accent)"></div>
+      ${ro ? '' : '<div style="flex:0 0 auto"><button class="btn sec" id="escalar" title="Recalcula las cantidades de la receta para la cantidad a producir">Ajustar cantidades a la receta</button></div>'}
+    </div>
+    <div class="row">
+      <div><label class="f">Lote (opcional)</label><input id="lote" value="${esc(P.lote || '')}" ${ro ? 'readonly' : ''}></div>
+      <div><label class="f">Responsable (opcional)</label><input id="resp" value="${esc(P.responsable || '')}" ${ro ? 'readonly' : ''}></div>
+      ${id ? `<div><label class="f">Estado</label><select id="estado" ${ro ? 'disabled' : ''}>${['pendiente','realizado','anulado'].map(e => `<option value="${e}" ${P.estado === e ? 'selected' : ''}>${e[0].toUpperCase() + e.slice(1)}</option>`).join('')}</select></div>` : ''}
+    </div>
+    <h3>Insumos y orden de incorporación</h3>
+    <p class="small muted" style="margin-top:-6px">Poné en <b>Orden</b> el número de paso en que se incorpora cada insumo (1, 2, 3…). Insumos que entran juntos pueden llevar el mismo número.</p>
+    <div class="tw"><table class="ln"><thead><tr><th style="width:80px">Orden</th><th>Insumo</th><th class="n">Cantidad</th><th>Unid</th><th>Indicación (opcional)</th><th></th></tr></thead><tbody id="lb"></tbody></table></div>
+    ${ro ? '' : '<button class="btn sec sm" id="addI" style="margin-top:6px">+ Agregar insumo</button> <button class="btn ghost sm" id="ord">↕ Ordenar por número de orden</button>'}
+    <div class="tot" style="margin-top:8px"><span>Total de insumos</span><b id="tot"></b></div>
+    <div><label class="f">Observaciones para la planta (opcional)</label><textarea id="notas" rows="2" ${ro ? 'readonly' : ''}>${esc(P.notas || '')}</textarea></div>
+    <div class="mfoot">
+      ${id && !ro ? '<button class="btn bad" id="del">Eliminar</button>' : ''}
+      ${id && !ro ? '<button class="btn sec" id="reg">→ Cargar Registro de Producción</button>' : ''}
+      ${id ? '<button class="btn sec" id="prt">🖨 Imprimir</button>' : ''}
+      <button class="btn sec" data-close>Cerrar</button>
+      ${ro ? '' : '<button class="btn sec" id="ok">Guardar</button><button class="btn" id="okp">Guardar e imprimir</button>'}
+    </div>`, (el, close) => {
+    const dibujar = () => {
+      $('#lb', el).innerHTML = L.map((l, k) => { const it = S.itemById[l.insumo_id] || {}; return `<tr>
+        <td><input inputmode="numeric" data-o="${k}" value="${l.orden ?? ''}" style="width:64px;text-align:center;font-weight:700" ${ro ? 'readonly' : ''}></td>
+        <td><b>${esc(it.codigo)}</b> <span class="small">${esc(it.nombre)}</span></td>
+        <td class="n"><input inputmode="decimal" data-c="${k}" value="${nf(l.cantidad, 3)}" style="width:110px;text-align:right" ${ro ? 'readonly' : ''}></td><td>${esc(it.unidad || '')}</td>
+        <td><input data-n="${k}" value="${esc(l.nota || '')}" placeholder="ej. agitar 10 min" ${ro ? 'readonly' : ''}></td>
+        <td>${ro ? '' : `<button class="btn ghost sm" data-x="${k}">✕</button>`}</td></tr>`; }).join('') || '<tr><td colspan=6 class="muted">Sin insumos</td></tr>';
+      $$('[data-o]', el).forEach(x => x.oninput = () => { const v = parseInt(x.value, 10); L[x.dataset.o].orden = isNaN(v) ? null : v; });
+      $$('[data-c]', el).forEach(x => x.oninput = () => { L[x.dataset.c].cantidad = num(x.value) ?? 0; total(); });
+      $$('[data-n]', el).forEach(x => x.oninput = () => { L[x.dataset.n].nota = x.value; });
+      $$('[data-x]', el).forEach(b => b.onclick = () => { L.splice(Number(b.dataset.x), 1); dibujar(); });
+      total();
+    };
+    const total = () => { const pu = {}; L.forEach(l => { const u = S.itemById[l.insumo_id]?.unidad || ''; pu[u] = (pu[u] || 0) + Number(l.cantidad || 0); });
+      $('#tot', el).textContent = Object.entries(pu).map(([u, v]) => nf(v, 2) + ' ' + u).join(' · ') || '—'; };
+    dibujar();
+    if (!ro) {
+      $('#escalar', el).onclick = () => guard(async () => {
+        if (!receta) { const rec = (await sb.from('recetas').select('*').eq('producto_id', P.producto_id).maybeSingle()).data; if (!rec) throw new Error('Este producto no tiene receta');
+          receta = { base: Number(rec.cant_teorica), lin: chk(await sb.from('receta_lineas').select('*').eq('producto_id', P.producto_id)) }; }
+        const c = num($('#cant', el).value); if (!c) throw new Error('Ingresá la cantidad a producir'); const f = c / receta.base;
+        const porIns = Object.fromEntries(receta.lin.map(l => [l.insumo_id, Number(l.cantidad)]));
+        L.forEach(l => { if (porIns[l.insumo_id] != null) l.cantidad = Math.round(porIns[l.insumo_id] * f * 1000) / 1000; });
+        dibujar(); toast(`Cantidades recalculadas para ${nf(c,0)} (receta base ${nf(receta.base,0)})`);
+      });
+      $('#addI', el).onclick = async () => { const it = await pickItem({ tipos:['mp','interno'], titulo:'Agregar insumo al plan' }); if (!it) return;
+        L.push({ insumo_id: it.id, cantidad: 0, orden: Math.max(0, ...L.map(l => l.orden || 0)) + 1 }); dibujar(); };
+      $('#ord', el).onclick = () => { L.sort((a, b) => (a.orden ?? 9999) - (b.orden ?? 9999)); dibujar(); };
+      const guardar = async () => {
+        const cant = num($('#cant', el).value); if (!cant || cant <= 0) throw new Error('Ingresá la cantidad a producir');
+        if (!L.length) throw new Error('El plan no tiene insumos');
+        if (L.some(l => l.orden == null)) throw new Error('Falta completar el número de orden en algún insumo');
+        const rec = { fecha: $('#fecha', el).value || hoy(), producto_id: P.producto_id, cantidad: cant, lote: $('#lote', el).value.trim() || null,
+          responsable: $('#resp', el).value.trim() || null, notas: $('#notas', el).value.trim() || null, actualizado_en: new Date().toISOString() };
+        if ($('#estado', el)) rec.estado = $('#estado', el).value;
+        let pid = id;
+        if (pid) chk(await sb.from('planes_produccion').update(rec).eq('id', pid));
+        else pid = chk(await sb.from('planes_produccion').insert(rec).select('id').single()).id;
+        chk(await sb.from('plan_lineas').delete().eq('plan_id', pid));
+        const ord = L.slice().sort((a, b) => a.orden - b.orden);
+        chk(await sb.from('plan_lineas').insert(ord.map(l => ({ plan_id: pid, orden: l.orden, insumo_id: l.insumo_id, cantidad: Number(l.cantidad) || 0, nota: (l.nota || '').trim() || null }))));
+        return pid;
+      };
+      $('#ok', el).onclick = () => guard(async () => { const pid = await guardar(); close(); toast(`Plan Nº ${pid} guardado`); onDone && onDone(); });
+      $('#okp', el).onclick = () => guard(async () => { const w = window.open('', '_blank'); try { const pid = await guardar(); close(); toast(`Plan Nº ${pid} guardado`); onDone && onDone(); await imprimirPlan(pid, w); } catch (e) { w && w.close(); throw e; } });
+      const del = $('#del', el); if (del) del.onclick = () => guard(async () => { if (!(await confirmar(`¿Eliminar el Plan de Producción Nº ${id}?`))) return;
+        chk(await sb.from('planes_produccion').delete().eq('id', id)); close(); toast('Plan eliminado'); onDone && onDone(); });
+      const reg = $('#reg', el); if (reg) reg.onclick = () => guard(async () => { await guardar(); close();
+        await editorPartida(null, { producto_id: P.producto_id, cantidad: num($('#cant', el).value), lote: $('#lote', el).value.trim(), lineas: L.slice().sort((a, b) => a.orden - b.orden), plan_id: id }); });
+    }
+    const prt = $('#prt', el); if (prt) prt.onclick = () => guard(() => imprimirPlan(id));
+  });
+}
+
+async function imprimirPlan(id, w){
+  w = w || window.open('', '_blank'); if (!w) throw new Error('El navegador bloqueó la ventana de impresión: permití las ventanas emergentes');
+  const P = chk(await sb.from('planes_produccion').select('*').eq('id', id).single());
+  const L = chk(await sb.from('plan_lineas').select('*').eq('plan_id', id).order('orden').order('id'));
+  const prod = S.itemById[P.producto_id] || {};
+  const filasEnv = 6;
+  w.document.write(`<html><head><title>Plan de Producción ${id}</title><style>
+    @page{size:A4 portrait;margin:10mm}
+    body{font:11.5px Arial,Helvetica,sans-serif;margin:0;color:#000}
+    .cab{display:flex;align-items:center;gap:16px;border:1.5px solid #000;border-radius:8px;padding:8px 12px}
+    .cab img{height:52px}.cab .t{font-size:17px;font-weight:700}.cab .s{font-size:10.5px}
+    .num{margin-left:auto;text-align:right;font-size:11px}.num b{font-size:22px;display:block}
+    .datos{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0;margin:10px 0;border:1px solid #000}
+    .datos div{border:1px solid #000;padding:5px 7px;min-height:30px}.datos .l{font-size:9.5px;text-transform:uppercase;color:#333;display:block}
+    .datos .x{grid-column:span 3}.datos .x2{grid-column:span 2}
+    h2{font-size:13px;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.4px}
+    table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:5px 6px;text-align:left;vertical-align:middle}
+    th{background:#eee;font-size:10px;text-transform:uppercase}.n{text-align:right}.c{text-align:center}
+    tr{break-inside:avoid}.orden{font-size:15px;font-weight:700;text-align:center;width:46px}
+    .real{width:110px}.ok{width:34px}.ind{font-size:10px;color:#333}
+    .firmas{display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;margin-top:34px}.firmas div{border-top:1px solid #000;padding-top:4px;text-align:center;font-size:10.5px}
+    .obs{border:1px solid #000;min-height:58px;padding:5px 7px}
+    .nota{border:1px dashed #000;padding:6px 8px;margin-top:6px}
+  </style></head><body>
+    <div class="cab"><img src="${new URL('logo-claro.png', location.href)}"><div><div class="t">PLAN DE PRODUCCIÓN</div><div class="s">Orden de fabricación · emitido el ${fd(hoy())} por ${esc(S.perfil?.nombre || '')}</div></div>
+      <div class="num">Plan Nº<b>${id}</b></div></div>
+    <div class="datos">
+      <div class="x2"><span class="l">Producto</span><b style="font-size:14px">${esc(prod.codigo)} · ${esc(prod.nombre)}</b></div>
+      <div><span class="l">Fecha del plan</span>${fd(P.fecha)}</div>
+      <div><span class="l">Cantidad a producir</span><b style="font-size:14px">${nf(P.cantidad,0)} ${esc(prod.unidad || 'LT')}</b></div>
+      <div><span class="l">Lote</span>${esc(P.lote || '')}</div>
+      <div><span class="l">Responsable</span>${esc(P.responsable || '')}</div>
+      <div><span class="l">Fecha de fabricación</span></div>
+      <div><span class="l">Hora de inicio</span></div>
+      <div><span class="l">Hora de fin</span></div>
+    </div>
+    ${P.notas ? `<div class="nota"><b>Observaciones:</b> ${esc(P.notas)}</div>` : ''}
+    <h2>Insumos · en orden de incorporación</h2>
+    <table><thead><tr><th class="c">Orden</th><th>Código</th><th>Insumo</th><th class="n">Cantidad receta</th><th>Unid</th><th class="c real">Cantidad real utilizada</th><th class="c ok">✓</th></tr></thead><tbody>
+      ${L.map(l => { const it = S.itemById[l.insumo_id] || {}; return `<tr><td class="orden">${l.orden}</td><td>${esc(it.codigo)}</td><td>${esc(it.nombre)}${l.nota ? `<div class="ind">↳ ${esc(l.nota)}</div>` : ''}</td><td class="n"><b>${nf(l.cantidad,3)}</b></td><td>${esc(it.unidad || '')}</td><td class="real"></td><td class="ok"></td></tr>`; }).join('')}
+    </tbody></table>
+    <h2>Envasado</h2>
+    <table><thead><tr><th style="width:34%">Tipo de envase (plástico / hojalata / otro)</th><th style="width:22%">Tamaño de envase</th><th style="width:22%">Cantidad de envases producidos</th><th>Litros</th></tr></thead><tbody>
+      ${Array.from({ length: filasEnv }, () => '<tr><td style="height:24px"></td><td></td><td></td><td></td></tr>').join('')}
+      <tr><td colspan=3 class="n"><b>Total litros envasados</b></td><td></td></tr>
+    </tbody></table>
+    <table style="margin-top:10px"><tbody><tr><td style="width:34%"><b>Litros realmente producidos</b></td><td style="width:22%"></td><td style="width:22%"><b>Litros perdidos</b></td><td></td></tr>
+      <tr><td><b>Motivo de la pérdida</b></td><td colspan=3></td></tr></tbody></table>
+    <h2>Observaciones de planta</h2><div class="obs"></div>
+    <div class="firmas"><div>Elaboró</div><div>Controló</div><div>Cargó en el sistema (Registro de Producción)</div></div>
+    <script>window.onload = () => setTimeout(() => window.print(), 200)<\/script></body></html>`);
+  w.document.close();
+}
+
+async function editorPartida(id, plan){
   let P, lineas = [], envases = [];
   if (id) {
     P = chk(await sb.from('partidas').select('*').eq('id', id).single());
     lineas = chk(await sb.from('partida_insumos').select('*').eq('partida_id', id).order('orden'));
     envases = chk(await sb.from('partida_envases').select('*').eq('partida_id', id));
   } else {
-    const prod = await pickItem({ tipos:['producto','interno'], titulo:'¿Qué producto se fabrica?' });
+    const prod = plan ? S.itemById[plan.producto_id] : await pickItem({ tipos:['producto','interno'], titulo:'¿Qué producto se fabrica?' });
     if (!prod) return;
     const rec = (await sb.from('recetas').select('*').eq('producto_id', prod.id).maybeSingle()).data;
-    const rl = rec ? chk(await sb.from('receta_lineas').select('*').eq('producto_id', prod.id).order('orden')) : [];
+    const rl = plan ? plan.lineas.map(l => ({ insumo_id: l.insumo_id, cantidad: l.cantidad }))
+      : rec ? chk(await sb.from('receta_lineas').select('*').eq('producto_id', prod.id).order('orden')) : [];
     await recargarVal();
     const nro = chk(await sb.rpc('proximo_nro_partida'));
     P = { nro, fecha: hoy(), producto_id: prod.id, cant_teorica: rec ? Number(rec.cant_teorica) : 1000, litros_producidos: null,
       merma_pct: rec ? Number(rec.merma_pct) : 0.02, litros_perdidos: 0, horas_hombre: 0, energia_usd: 0, accesorios_usd: 0,
-      cotizacion: S.dolar, estado: 'borrador', origen: 'app', lote: '' };
+      cotizacion: S.dolar, estado: 'borrador', origen: 'app', lote: plan?.lote || '' };
+    if (plan) { P.cant_teorica = plan.cantidad; P.nota = `Cargado desde el Plan de Producción Nº ${plan.plan_id}`; }
     lineas = rl.map(l => { const v = S.val[l.insumo_id];
       return { insumo_id: l.insumo_id, cantidad_receta: Number(l.cantidad), cantidad: Number(l.cantidad), costo_unit_usd: v ? Number(v.costo_usd) : 0,
         fecha_valuacion: v ? v.fecha : null, origen_valuacion: v ? v.origen : null }; });
-    if (!rec) toast('Este producto no tiene receta cargada: agregá los insumos a mano', true);
+    if (!rec && !plan) toast('Este producto no tiene receta cargada: agregá los insumos a mano', true);
   }
   const prod = S.itemById[P.producto_id];
   const cerrada = P.estado === 'cerrada';
@@ -1073,7 +1301,7 @@ async function editorPartida(id){
     const leer = () => ({ nro: P.nro, fecha: g('fecha'), fecha_envasado: g('fecha_envasado') || null, lote: g('lote') || null, producto_id: P.producto_id,
       cant_teorica: num(g('cant_teorica')), litros_producidos: num(g('litros_producidos')), merma_pct: (num(g('merma'))||0)/100,
       litros_perdidos: num(g('litros_perdidos'))||0, motivo_perdida: g('motivo_perdida') || null, horas_hombre: num(g('horas_hombre'))||0,
-      energia_usd: num(g('energia_usd'))||0, accesorios_usd: num(g('accesorios_usd'))||0, cotizacion: num(g('cotizacion')) });
+      energia_usd: num(g('energia_usd'))||0, accesorios_usd: num(g('accesorios_usd'))||0, cotizacion: num(g('cotizacion')), nota: P.nota ?? null });
     const guardar = async () => {
       const rec = leer();
       if (!P.id) P.id = chk(await sb.from('partidas').insert(rec).select('id').single()).id;
@@ -1106,6 +1334,7 @@ async function editorPartida(id){
         const falt = chk(await sb.rpc('faltantes_partida', { p_id: P.id }));
         if (falt.length) { const okF = await resolverFaltantes(falt, g('fecha')); if (!okF) return; }
         chk(await sb.rpc('cerrar_partida', { p_id: P.id }));
+        if (plan?.plan_id) await sb.from('planes_produccion').update({ estado: 'realizado', actualizado_en: new Date().toISOString() }).eq('id', plan.plan_id);
         await recargarVal(); close(); toast(`Partida ${P.nro} cerrada`); VISTAS._reloadProd && VISTAS._reloadProd();
       });
     }
@@ -1159,32 +1388,34 @@ function imprimirPartida(P, prod, lineas, envases, c){
 VISTAS.stock = async app => {
   setPrint('Stock', () => [['Vista', segTxt('#seg')], ['Búsqueda', V('#q')], ['Filtro', chkd('#neg') ? 'solo negativos' : ''], ['Saldo al', fd(hoy())]]);
   app.innerHTML = `<h1>Stock</h1>
-    <div class="alert info small">El stock se calcula así: <b>stock inicial + compras recibidas − lo usado en cada partida ± ajustes manuales</b>. Mientras no se cargue el stock inicial de un insumo, su saldo no es confiable.</div>
+    <div class="alert info small">El stock se calcula así: <b>stock inicial + compras recibidas − lo usado en cada partida ± ajustes manuales</b>. Mientras no se cargue el stock inicial de un insumo, su saldo no es confiable. Para corregir a mano (mermas, producto vencido, recuento) tocá el producto o <b>± Ajustar</b>.</div>
     <div class="bar"><div class="seg" id="seg"><button data-t="base">Por materia prima base</button><button data-t="mp">Por código</button><button data-t="envase">Envases</button><button data-t="interno">Fabricación interna</button></div>
     <input class="grow" id="q" placeholder="Buscar…"><label class="small nowrap"><input type="checkbox" id="neg" style="width:auto"> Solo negativos</label>
     ${can('produccion') || can('compras') ? '<button class="btn sec" id="inv">Cargar inventario inicial</button>' : ''}<button class="btn sec" onclick="imprimir()">Imprimir</button></div>
     <div class="card"><div class="tw" id="tabla"></div></div>`;
   const [rows, sbase] = await Promise.all([fetchAll(() => sb.from('v_stock').select('*').order('codigo')), fetchAll(() => sb.from('v_stock_base').select('*').order('nombre'))]);
-  let tipo = 'base';
+  let tipo = 'base'; const puedeAj = can('produccion') || can('compras');
   const draw = () => {
     $$('#seg button', app).forEach(b => b.classList.toggle('on', b.dataset.t === tipo));
     const q = $('#q', app).value.trim().toUpperCase(), neg = $('#neg', app).checked;
     if (tipo === 'base') {
       const f = sbase.filter(r => (!q || (r.nombre + ' ' + r.lista_codigos).toUpperCase().includes(q)) && (!neg || r.stock < 0));
-      $('#tabla', app).innerHTML = `<table><thead><tr><th>Materia prima</th><th class="hm">Códigos</th><th class="n">Stock</th><th>Unid</th><th>Estado</th></tr></thead><tbody>${
+      $('#tabla', app).innerHTML = `<table><thead><tr><th>Materia prima</th><th class="hm">Códigos</th><th class="n">Stock</th><th>Unid</th><th>Estado</th>${puedeAj ? '<th class="noprint"></th>' : ''}</tr></thead><tbody>${
         f.map(r => `<tr class="click" data-b="${r.mp_base_id}"><td><b>${esc(r.nombre)}</b></td><td class="hm small">${r.codigos > 1 ? `<span class="badge b-info">${r.codigos}</span> ` : ''}${esc(r.lista_codigos)}</td>
           <td class="n" style="${r.stock<0?'color:var(--bad);font-weight:600':''}">${nf(r.stock,2)}</td><td>${esc(r.unidad)}</td>
-          <td>${!r.tiene_inicial ? '<span class="badge b-gray">sin inicial</span>' : r.stock < 0 ? '<span class="badge b-bad">negativo</span>' : '<span class="badge b-ok">ok</span>'}</td></tr>`).join('')}</tbody></table><p class="small muted">${f.length} materias primas</p>`;
-      $$('tr[data-b]', app).forEach(tr => tr.onclick = () => fichaBase(Number(tr.dataset.b)));
+          <td>${!r.tiene_inicial ? '<span class="badge b-gray">sin inicial</span>' : r.stock < 0 ? '<span class="badge b-bad">negativo</span>' : '<span class="badge b-ok">ok</span>'}</td>
+          ${puedeAj ? `<td class="noprint"><button class="btn ghost sm" data-aj="${r.mp_base_id}">± Ajustar</button></td>` : ''}</tr>`).join('')}</tbody></table><p class="small muted">${f.length} materias primas${puedeAj ? ' · <b>± Ajustar</b> para modificar la cantidad a mano (merma, vencido, recuento…)' : ''}</p>`;
+      $$('tr[data-b]', app).forEach(tr => tr.onclick = e => { if (e.target.closest('[data-aj]')) return; fichaBase(Number(tr.dataset.b)); });
+      $$('[data-aj]', app).forEach(b => b.onclick = e => { e.stopPropagation(); elegirCodigoStock(Number(b.dataset.aj), () => VISTAS.stock(app)); });
       return;
     }
     const f = rows.filter(r => r.tipo === tipo && (!q || (r.codigo + ' ' + r.nombre).toUpperCase().includes(q)) && (!neg || r.stock < 0));
-    $('#tabla', app).innerHTML = `<table><thead><tr><th>Código</th><th>Nombre</th><th class="n">Stock</th><th>Unid</th><th class="n">Valor U$S</th><th>Estado</th><th>Último mov.</th></tr></thead><tbody>${
+    $('#tabla', app).innerHTML = `<table><thead><tr><th>Código</th><th>Nombre</th><th class="n">Stock</th><th>Unid</th><th class="n">Valor U$S</th><th>Estado</th><th>Último mov.</th>${puedeAj ? '<th class="noprint"></th>' : ''}</tr></thead><tbody>${
       f.map(r => { const v = S.val[r.item_id]; return `<tr class="click" data-id="${r.item_id}"><td><b>${esc(r.codigo)}</b></td><td>${esc(r.nombre)}</td>
         <td class="n" style="${r.stock<0?'color:var(--bad);font-weight:600':''}">${nf(r.stock,2)}</td><td>${esc(r.unidad)}</td>
         <td class="n">${v ? nf(r.stock * v.costo_usd,2) : '—'}</td>
         <td>${!r.tiene_inicial ? '<span class="badge b-gray">sin inicial</span>' : r.stock < 0 ? '<span class="badge b-bad">negativo</span>' : r.stock_minimo && r.stock < r.stock_minimo ? '<span class="badge b-warn">bajo mínimo</span>' : '<span class="badge b-ok">ok</span>'}</td>
-        <td>${fd(r.ultimo_mov)}</td></tr>`; }).join('')}</tbody></table>
+        <td>${fd(r.ultimo_mov)}</td>${puedeAj ? '<td class="noprint"><button class="btn ghost sm">± Ajustar</button></td>' : ''}</tr>`; }).join('')}</tbody></table>
       <p class="small muted">${f.length} items · valor total U$S ${nf(f.reduce((s, r) => s + (S.val[r.item_id] && r.stock > 0 ? r.stock * S.val[r.item_id].costo_usd : 0), 0),2)}</p>`;
     $$('tr[data-id]', app).forEach(tr => tr.onclick = () => fichaStock(Number(tr.dataset.id), () => VISTAS.stock(app)));
   };
@@ -1194,26 +1425,59 @@ VISTAS.stock = async app => {
   draw();
 };
 
+const MOTIVOS_AJUSTE = ['Merma','Producto vencido','Rotura / derrame','Diferencia de recuento','Consumo no registrado','Devolución a proveedor','Muestra / ensayo','Otro'];
 async function fichaStock(itemId, onDone){
   const it = S.itemById[itemId];
-  const movs = chk(await sb.from('movimientos_stock').select('*').eq('item_id', itemId).order('fecha', {ascending:false}).order('id', {ascending:false}).limit(100));
+  const [movs, st] = await Promise.all([
+    fetchAll(() => sb.from('movimientos_stock').select('*').eq('item_id', itemId).order('fecha', {ascending:false}).order('id', {ascending:false}).limit(200)),
+    sb.from('v_stock').select('stock').eq('item_id', itemId).maybeSingle() ]);
+  const actual = Number(st.data?.stock || 0);
   const puede = can('produccion') || can('compras');
+  const tipoMov = {inicial:'<span class="badge b-info">Inicial</span>',compra:'<span class="badge b-ok">Compra</span>',consumo:'<span class="badge b-gray">Consumo</span>',produccion:'<span class="badge b-info">Producción</span>',ajuste_manual:'<span class="badge b-warn">Ajuste manual</span>'};
   modal(`<h2>${esc(it.codigo)} · ${esc(it.nombre)}</h2>
-    ${puede ? `<div class="card" style="background:#fffaf0"><h3 style="margin-top:0">Ajuste manual</h3><div class="row">
-      <div><label class="f">Fecha</label><input type="date" id="f" value="${hoy()}"></div>
-      <div><label class="f">Cantidad (+ suma / − resta) ${esc(it.unidad)}</label><input inputmode="decimal" id="q"></div>
-      <div><label class="f">Tipo</label><select id="t"><option value="0">Ajuste manual</option><option value="1">Stock inicial / recuento</option></select></div></div>
-      <div class="row"><div style="flex:3"><label class="f">Motivo</label><input id="n"></div><div><button class="btn" id="ok" style="width:100%">Registrar</button></div></div></div>` : ''}
+    <div class="grid"><div class="kpi"><div class="l">Stock actual</div><div class="v" style="${actual < 0 ? 'color:var(--bad)' : ''}">${nf(actual,2)}</div><div class="l">${esc(it.unidad || '')}</div></div></div>
+    ${puede ? `<div class="card" style="background:#fffaf0;margin-top:10px"><h3 style="margin-top:0">Modificar la cantidad en forma manual</h3>
+      <div class="seg" id="modoA" style="margin-bottom:8px"><button data-m="resta" class="on">− Restar (salida)</button><button data-m="suma">+ Sumar (entrada)</button><button data-m="fija">= Fijar stock real</button></div>
+      <div class="row">
+        <div><label class="f">Fecha</label><input type="date" id="f" value="${hoy()}"></div>
+        <div><label class="f" id="lq">Cantidad a restar (${esc(it.unidad || '')})</label><input inputmode="decimal" id="q"></div>
+        <div><label class="f">Motivo</label><select id="mo">${MOTIVOS_AJUSTE.map(m => `<option>${m}</option>`).join('')}</select></div></div>
+      <div class="row"><div style="flex:3"><label class="f">Detalle del motivo (opcional)</label><input id="n" placeholder="Ej.: lote 1234 vencido el 10/11, tambor roto en depósito"></div></div>
+      <label class="small"><input type="checkbox" id="ini" style="width:auto"> Es el stock inicial (primer recuento de este insumo)</label>
+      <div class="tot" style="margin-top:8px"><span>Stock después del ajuste</span><b id="nuevo">${nf(actual,2)} ${esc(it.unidad || '')}</b></div>
+      <div class="mfoot" style="margin-top:6px"><button class="btn" id="ok">Registrar ajuste</button></div></div>` : ''}
     <h3>Movimientos</h3>
-    <div class="tw"><table><thead><tr><th>Fecha</th><th>Tipo</th><th class="n">Cantidad</th><th>Detalle</th></tr></thead><tbody>
-    ${movs.map(m => `<tr><td>${fd(m.fecha)}</td><td>${{inicial:'<span class="badge b-info">Inicial</span>',compra:'<span class="badge b-ok">Compra</span>',consumo:'<span class="badge b-gray">Consumo</span>',produccion:'<span class="badge b-info">Producción</span>',ajuste_manual:'<span class="badge b-warn">Ajuste manual</span>'}[m.tipo]}</td>
-      <td class="n">${nf(m.cantidad,3)}</td><td class="small">${esc(m.nota||'')}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">Sin movimientos</td></tr>'}</tbody></table></div>
-    <div class="mfoot"><button class="btn sec" data-close>Cerrar</button></div>`, (el, close) => {
+    <div class="tw" style="max-height:320px"><table><thead><tr><th>Fecha</th><th>Tipo</th><th class="n">Cantidad</th><th>Motivo / detalle</th></tr></thead><tbody>
+    ${movs.map(m => `<tr><td>${fd(m.fecha)}</td><td>${tipoMov[m.tipo] || esc(m.tipo)}</td><td class="n" style="${m.cantidad < 0 ? 'color:var(--bad)' : ''}">${nf(m.cantidad,3)}</td><td class="small">${esc(m.nota||'')}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">Sin movimientos</td></tr>'}</tbody></table></div>
+    <div class="mfoot">${puede ? '<button class="btn sec" id="edI">✎ Editar producto</button>' : ''}<button class="btn sec" data-close>Cerrar</button></div>`, (el, close) => {
+    let modo = 'resta';
+    const delta = () => { const q = num($('#q', el).value); if (q == null) return null; return modo === 'resta' ? -Math.abs(q) : modo === 'suma' ? Math.abs(q) : q - actual; };
+    const upd = () => { if (!$('#q', el)) return;
+      $$('#modoA button', el).forEach(b => b.classList.toggle('on', b.dataset.m === modo));
+      $('#lq', el).textContent = (modo === 'resta' ? 'Cantidad a restar' : modo === 'suma' ? 'Cantidad a sumar' : 'Cantidad real contada') + ` (${it.unidad || ''})`;
+      const d = delta(); $('#nuevo', el).textContent = `${nf(actual + (d || 0), 2)} ${it.unidad || ''}${d ? `  (${d > 0 ? '+' : ''}${nf(d, 3)})` : ''}`; };
+    $$('#modoA button', el).forEach(b => b.onclick = () => { modo = b.dataset.m; if (modo === 'fija') $('#mo', el).value = 'Diferencia de recuento'; upd(); });
+    if ($('#q', el)) { $('#q', el).oninput = upd; upd(); }
+    const ed = $('#edI', el); if (ed) ed.onclick = () => { close(); editarItem(itemId, null, onDone); };
     const ok = $('#ok', el); if (ok) ok.onclick = () => guard(async () => {
-      const q = num($('#q', el).value); if (!q) throw new Error('Ingresá la cantidad');
-      chk(await sb.rpc('ajustar_stock', { p_item: itemId, p_fecha: $('#f', el).value, p_cantidad: q, p_nota: $('#n', el).value || null, p_inicial: $('#t', el).value === '1' }));
-      close(); toast('Movimiento registrado'); onDone && onDone();
+      const d = delta(); if (d == null) throw new Error('Ingresá la cantidad'); if (Math.abs(d) < 1e-9) throw new Error('El stock no cambia con esa cantidad');
+      if (!$('#f', el).value) throw new Error('Elegí la fecha');
+      const det = $('#n', el).value.trim(), mo = $('#mo', el).value;
+      const nota = mo + (modo === 'fija' ? ` (recuento: ${nf(num($('#q', el).value), 3)})` : '') + (det ? ' — ' + det : '');
+      if (!(await confirmar(`Se registra un ajuste de ${d > 0 ? '+' : ''}${nf(d, 3)} ${it.unidad || ''} por "${mo}". El stock queda en ${nf(actual + d, 2)}. ¿Seguir?`))) return;
+      chk(await sb.rpc('ajustar_stock', { p_item: itemId, p_fecha: $('#f', el).value, p_cantidad: d, p_nota: nota, p_inicial: $('#ini', el).checked }));
+      close(); toast('Ajuste registrado'); onDone && onDone();
     });
+  });
+}
+
+function elegirCodigoStock(baseId, onDone){
+  const cods = S.items.filter(i => i.mp_base_id === baseId);
+  if (cods.length === 1) return fichaStock(cods[0].id, onDone);
+  modal(`<h2>${esc(S.baseById[baseId]?.nombre || '')}</h2><p class="small">Esta materia prima tiene varios códigos. Elegí cuál ajustar:</p>
+    <div class="tw"><table><tbody>${cods.map(c => `<tr class="click" data-c="${c.id}"><td><b>${esc(c.codigo)}</b> ${esc(c.nombre)}</td><td><button class="btn sec sm">Ajustar</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="mfoot"><button class="btn sec" data-close>Cerrar</button></div>`, (el, close) => {
+    $$('[data-c]', el).forEach(tr => tr.onclick = () => { close(); fichaStock(Number(tr.dataset.c), onDone); });
   });
 }
 
@@ -2126,7 +2390,7 @@ async function listarCopias(el){
 
 async function respaldo(){
   toast('Preparando respaldo…');
-  const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta'];
+  const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas'];
   const hojas = {};
   for (const t of tablas) hojas[t] = await fetchAll(() => sb.from(t).select('*'));
   descargarXLSX('Respaldo_Uxell_Costos_' + hoy(), hojas, { sinEncabezado: true });
