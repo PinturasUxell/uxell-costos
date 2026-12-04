@@ -85,6 +85,7 @@ tr.click:hover td{background:#faf8fe}
 .modal{background:#fff;width:100%;max-width:720px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px)}
 @media(min-width:760px){.modal-bg{align-items:center}.modal{border-radius:18px}}
 .modal h2{margin-top:0}
+.modal.ancho{max-width:1180px}
 .mfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .list .it{padding:10px 6px;border-bottom:1px solid #f0eef4;cursor:pointer;display:flex;gap:8px;align-items:center}
 .list .it:hover{background:#faf8fe}
@@ -1615,35 +1616,131 @@ INF.evo = async el => {
 };
 
 INF.gasto = async el => {
-  setPrint('Gasto en materia prima', () => [['Desde', fd(V('#d'))], ['Hasta', fd(V('#h'))], ['Agrupado', segTxt('#ag')]]);
+  setPrint('Gasto en materia prima', () => [['Desde', fd(V('#d'))], ['Hasta', fd(V('#h'))], ['Agrupado', segTxt('#ag')], ['Búsqueda', V('#q')]]);
   const d0 = new Date(); d0.setMonth(d0.getMonth() - 11, 1);
   el.innerHTML = `<div class="bar"><input type="date" id="d" value="${d0.toISOString().slice(0,10)}" style="max-width:170px"><input type="date" id="h" value="${hoy()}" style="max-width:170px">
-    <div class="seg" id="ag"><button data-a="mes" class="on">Por mes</button><button data-a="insumo">Por insumo</button><button data-a="prov">Por proveedor</button></div>
+    <div class="seg" id="ag"><button data-a="mes" class="on">Por mes</button><button data-a="insumo">Por materia prima</button><button data-a="prov">Por proveedor</button></div>
+    <input class="grow" id="q" placeholder="🔍 Buscar materia prima o proveedor…">
     <button class="btn sec" id="xls">Excel</button><button class="btn sec" onclick="imprimir()">Imprimir</button></div>
     <div id="out"></div>`;
   let ag = 'mes', rows = [];
   const pmap = Object.fromEntries(S.prov.map(p => [p.id, p.nombre]));
-  const load = async () => { rows = await fetchAll(() => sb.from('compras').select('fecha,item_id,proveedor_id,cantidad,moneda,precio_unit,cotizacion,total_usd,flete,seguro,otros_gastos').gte('fecha', $('#d', el).value).lte('fecha', $('#h', el).value)); draw(); };
+  const arsDe = r => r.moneda === 'ARS' ? r.precio_unit * r.cantidad + Number(r.flete || 0) + Number(r.seguro || 0) + Number(r.otros_gastos || 0) : r.total_usd * r.cotizacion;
+  const textoItem = id => { const it = S.itemById[id] || {}; return [it.codigo, it.nombre, it.alias, S.baseById[it.mp_base_id]?.nombre].join(' '); };
+  const load = async () => { rows = await fetchAll(() => sb.from('compras').select('*').gte('fecha', $('#d', el).value).lte('fecha', $('#h', el).value).order('fecha', { ascending:false })); draw(); };
   const draw = () => {
     $$('#ag button', el).forEach(b => b.classList.toggle('on', b.dataset.a === ag));
+    const t = $('#q', el).value.trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const norm = x => String(x || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const f = !t ? rows : rows.filter(r => ag === 'insumo' ? norm(textoItem(r.item_id)).includes(t) : ag === 'prov' ? norm(pmap[r.proveedor_id] || 'Sin proveedor').includes(t)
+      : norm(textoItem(r.item_id) + ' ' + (pmap[r.proveedor_id] || '')).includes(t));
     const grp = {};
-    rows.forEach(r => { const k = ag === 'mes' ? r.fecha.slice(0,7) : ag === 'insumo' ? r.item_id : (r.proveedor_id || 0);
-      const ars_ = r.moneda === 'ARS' ? r.precio_unit*r.cantidad + Number(r.flete)+Number(r.seguro)+Number(r.otros_gastos) : r.total_usd * r.cotizacion;
-      grp[k] = grp[k] || { usd:0, ars:0, n:0, cant:0 }; grp[k].usd += Number(r.total_usd); grp[k].ars += ars_; grp[k].n++; grp[k].cant += Number(r.cantidad); });
+    f.forEach(r => { const k = ag === 'mes' ? r.fecha.slice(0,7) : ag === 'insumo' ? r.item_id : (r.proveedor_id || 0);
+      grp[k] = grp[k] || { usd:0, ars:0, n:0, cant:0, ult:null, items:new Set() }; const g = grp[k];
+      g.usd += Number(r.total_usd || 0); g.ars += arsDe(r); g.n++; g.cant += Number(r.cantidad || 0); g.items.add(r.item_id); if (!g.ult || r.fecha > g.ult) g.ult = r.fecha; });
     const lab = k => ag === 'mes' ? k : ag === 'insumo' ? (S.itemById[k] ? S.itemById[k].codigo + ' · ' + S.itemById[k].nombre : k) : (pmap[k] || 'Sin proveedor');
     const keys = Object.keys(grp).sort(ag === 'mes' ? undefined : (a,b) => grp[b].usd - grp[a].usd);
     const tot = keys.reduce((s,k) => s + grp[k].usd, 0);
-    $('#out', el).innerHTML = `<div class="grid"><div class="kpi"><div class="l">Total U$S</div><div class="v">${nf(tot,0)}</div></div><div class="kpi"><div class="l">Compras</div><div class="v">${rows.length}</div></div></div>
+    const clic = ag !== 'mes';
+    $('#out', el).innerHTML = `<div class="grid"><div class="kpi"><div class="l">Total U$S</div><div class="v">${nf(tot,0)}</div></div><div class="kpi"><div class="l">Compras</div><div class="v">${f.length}</div></div>
+      ${ag !== 'mes' ? `<div class="kpi"><div class="l">${ag === 'insumo' ? 'Materias primas' : 'Proveedores'}</div><div class="v">${keys.length}</div></div>` : ''}</div>
       ${ag === 'mes' ? '<div class="card" style="margin-top:10px"><div class="chartbox"><canvas id="ch"></canvas></div></div>' : ''}
-      <div class="card" style="margin-top:10px"><div class="tw"><table><thead><tr><th>${ag==='mes'?'Mes':ag==='insumo'?'Insumo':'Proveedor'}</th>${ag==='insumo'?'<th class="n">Cantidad</th>':''}<th class="n">Compras</th><th class="n">U$S</th><th class="n">$ (al dólar de cada compra)</th><th class="n">%</th></tr></thead><tbody>
-      ${keys.map(k => `<tr><td>${esc(lab(k))}</td>${ag==='insumo'?`<td class="n">${nf(grp[k].cant,0)} ${esc(S.itemById[k]?.unidad||'')}</td>`:''}<td class="n">${grp[k].n}</td><td class="n">${nf(grp[k].usd,0)}</td><td class="n">${nf(grp[k].ars,0)}</td><td class="n">${nf(grp[k].usd/tot*100,1)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="small muted">Las compras importadas de las planillas viejas tienen la moneda deducida (las cargadas en pesos antes de feb-2024 usan un dólar aproximado).</p></div>`;
+      <div class="card" style="margin-top:10px"><div class="tw"><table><thead><tr><th>${ag==='mes'?'Mes':ag==='insumo'?'Materia prima':'Proveedor'}</th>${ag==='insumo'?'<th class="n">Cantidad</th><th class="n">U$S prom. por unidad</th>':''}${ag==='prov'?'<th class="n">Materias primas</th>':''}<th class="n">Compras</th>${clic?'<th>Última compra</th>':''}<th class="n">U$S</th><th class="n">$ (al dólar de cada compra)</th><th class="n">%</th></tr></thead><tbody>
+      ${keys.map(k => { const g = grp[k]; return `<tr ${clic ? `class="click" data-k="${k}" title="Ver detalle"` : ''}><td>${clic ? '<b>' : ''}${esc(lab(k))}${clic ? '</b> <span class="small muted">›</span>' : ''}</td>
+        ${ag==='insumo'?`<td class="n">${nf(g.cant,0)} ${esc(S.itemById[k]?.unidad||'')}</td><td class="n">${g.cant > 0 ? nf(g.usd / g.cant, 3) : '—'}</td>`:''}${ag==='prov'?`<td class="n">${g.items.size}</td>`:''}
+        <td class="n">${g.n}</td>${clic?`<td class="nowrap small">${fd(g.ult)}</td>`:''}<td class="n">${nf(g.usd,0)}</td><td class="n">${nf(g.ars,0)}</td><td class="n">${tot ? nf(g.usd/tot*100,1) : '—'}</td></tr>`; }).join('')
+        || `<tr><td colspan=8 class="muted">${t ? 'No hay compras que coincidan con la búsqueda en el período.' : 'Sin compras en el período.'}</td></tr>`}</tbody></table></div>
+      <p class="small muted">${clic ? `Tocá ${ag === 'insumo' ? 'una materia prima para ver todo su detalle' : 'un proveedor para ver los pedidos realizados'}. ` : ''}Las compras importadas de las planillas viejas tienen la moneda deducida (las cargadas en pesos antes de feb-2024 usan un dólar aproximado).</p></div>`;
     if (ag === 'mes' && keys.length) new Chart($('#ch', el), { type:'bar', data:{ labels: keys, datasets:[{ label:'U$S', data: keys.map(k => grp[k].usd), backgroundColor:'#6b2fd6' }] }, options:{ maintainAspectRatio:false, plugins:{legend:{display:false}} } });
+    $$('[data-k]', el).forEach(tr => tr.onclick = () => { const k = Number(tr.dataset.k); const sub = f.filter(r => ag === 'insumo' ? r.item_id === k : (r.proveedor_id || 0) === k);
+      (ag === 'insumo' ? detalleMPGasto : detalleProvGasto)(k, sub, rows, $('#d', el).value, $('#h', el).value); });
     $('#xls', el).onclick = () => descargarXLSX('Gasto_MP', { Gasto: keys.map(k => ({ Grupo: lab(k), Compras: grp[k].n, USD: grp[k].usd, ARS: grp[k].ars })) });
   };
   $$('#ag button', el).forEach(b => b.onclick = () => { ag = b.dataset.a; draw(); });
+  $('#q', el).oninput = draw;
   $('#d', el).onchange = load; $('#h', el).onchange = load; await load();
 };
+
+const estadoEntrega = r => r.fecha_entrega ? `<span class="badge b-ok">${fd(r.fecha_entrega)}</span>` : (r.origen === 'importacion' ? '<span class="badge b-gray">planilla</span>' : '<span class="badge b-warn">pendiente</span>');
+const estadoPago = r => r.fecha_pago ? `<span class="badge b-ok">${fd(r.fecha_pago)}</span>` : (r.origen === 'importacion' ? '' : '<span class="badge b-warn">pendiente</span>');
+
+async function detalleMPGasto(itemId, sub, todas, d, h){
+  const it = S.itemById[itemId] || {}; const base = S.baseById[it.mp_base_id];
+  const pmap = Object.fromEntries(S.prov.map(p => [p.id, p.nombre]));
+  const [stk, cons] = await Promise.all([sb.from('v_stock').select('stock').eq('item_id', itemId).maybeSingle(),
+    fetchAll(() => sb.from('partida_insumos').select('cantidad,costo_unit_usd,partidas!inner(fecha,estado)').eq('insumo_id', itemId).eq('partidas.estado', 'cerrada').gte('partidas.fecha', d).lte('partidas.fecha', h))]);
+  const v = S.val[itemId];
+  const cant = sub.reduce((s, r) => s + Number(r.cantidad || 0), 0), usdT = sub.reduce((s, r) => s + Number(r.total_usd || 0), 0);
+  const consCant = cons.reduce((s, c) => s + Number(c.cantidad || 0), 0);
+  const precios = sub.map(r => Number(r.precio_unit_usd)).filter(x => x > 0);
+  const porProv = {}; sub.forEach(r => { const k = pmap[r.proveedor_id] || 'Sin proveedor'; porProv[k] = porProv[k] || { n:0, cant:0, usd:0 }; porProv[k].n++; porProv[k].cant += Number(r.cantidad || 0); porProv[k].usd += Number(r.total_usd || 0); });
+  const asc = sub.slice().sort((a, b) => a.fecha.localeCompare(b.fecha));
+  modal(`<h2>${esc(it.codigo)} · ${esc(it.nombre)}</h2>
+    <p class="muted small" style="margin-top:-6px">${tipoTxt(it.tipo)} · unidad ${esc(it.unidad || '')}${base ? ` · materia prima base <b>${esc(base.nombre)}</b>` : ''}${it.control_valor === false ? ' · <span class="badge b-gray">sin control de valor</span>' : ''} · período ${fd(d)} al ${fd(h)}</p>
+    <div class="grid">
+      <div class="kpi"><div class="l">Comprado</div><div class="v">${nf(cant,0)}</div><div class="l">${esc(it.unidad || '')} en ${sub.length} compras</div></div>
+      <div class="kpi"><div class="l">Gastado</div><div class="v">${usd(usdT,0)}</div><div class="l">prom. ${cant > 0 ? usd(usdT / cant, 3) : '—'} por ${esc(it.unidad || 'unidad')}</div></div>
+      <div class="kpi"><div class="l">Precio mín. / máx.</div><div class="v" style="font-size:18px">${precios.length ? nf(Math.min(...precios),3) + ' / ' + nf(Math.max(...precios),3) : '—'}</div><div class="l">U$S por unidad</div></div>
+      <div class="kpi"><div class="l">Consumido en producción</div><div class="v">${nf(consCant,0)}</div><div class="l">${esc(it.unidad || '')} en el período</div></div>
+      <div class="kpi"><div class="l">Valuación actual</div><div class="v">${v ? usd(v.costo_usd,3) : '—'}</div><div class="l">${v ? fd(v.fecha) : ''}</div></div>
+      <div class="kpi"><div class="l">Stock actual</div><div class="v">${stk.data ? nf(stk.data.stock,1) : '—'}</div><div class="l">${esc(it.unidad || '')}</div></div>
+    </div>
+    ${asc.length > 1 ? '<h3>Precio de compra en el período</h3><div class="chartbox" style="height:180px"><canvas id="chP"></canvas></div>' : ''}
+    ${Object.keys(porProv).length ? `<h3>Por proveedor</h3><div class="tw"><table><thead><tr><th>Proveedor</th><th class="n">Compras</th><th class="n">Cantidad</th><th class="n">U$S</th><th class="n">U$S prom.</th></tr></thead><tbody>
+      ${Object.entries(porProv).sort((a, b) => b[1].usd - a[1].usd).map(([p, x]) => `<tr><td>${esc(p)}</td><td class="n">${x.n}</td><td class="n">${nf(x.cant,0)}</td><td class="n">${nf(x.usd,0)}</td><td class="n">${x.cant > 0 ? nf(x.usd / x.cant, 3) : '—'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <h3>Compras</h3>
+    <div class="tw" style="max-height:320px"><table><thead><tr><th>Fecha</th><th>OC</th><th>Proveedor</th><th>Lote</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Costo unit. U$S</th><th class="n">Costo unit. total U$S<br><span class="small" style="font-weight:400">(incluye gastos)</span></th><th class="n">Total U$S</th><th>Factura</th><th>Entrega</th><th>Pago</th></tr></thead><tbody>
+    ${sub.map(r => `<tr class="click" data-c="${r.id}"><td class="nowrap">${fd(r.fecha)}</td><td class="small">${esc(r.oc || '')}</td><td>${esc(pmap[r.proveedor_id] || '')}</td><td class="small">${esc(r.lote_proveedor || '')}</td><td class="n">${nf(r.cantidad,1)}</td>
+      <td class="n nowrap">${r.moneda === 'ARS' ? '$' : 'U$S'} ${nf(r.precio_unit,2)}</td><td class="n">${nf(r.precio_unit_usd,3)}</td><td class="n">${r.costo_con_gastos_usd != null ? nf(r.costo_con_gastos_usd,3) : '<span class="muted small">sin entrega</span>'}</td>
+      <td class="n">${nf(r.total_usd,0)}</td><td class="small">${esc(r.factura_nro || '')}</td><td>${estadoEntrega(r)}</td><td>${estadoPago(r)}</td></tr>`).join('') || '<tr><td colspan=12 class="muted">Sin compras</td></tr>'}</tbody></table></div>
+    <div class="mfoot"><button class="btn sec" id="xl">⬇ Excel</button>${base ? '<button class="btn sec" id="fb">Ficha de la materia prima base</button>' : ''}<button class="btn sec" id="hp">Historial de precios</button><button class="btn sec" data-close>Cerrar</button></div>`, (el, close) => {
+    el.classList.add('ancho');
+    if (asc.length > 1) new Chart($('#chP', el), { type:'line', data:{ labels: asc.map(r => fd(r.fecha)), datasets:[{ label:'U$S por unidad', data: asc.map(r => Number(r.precio_unit_usd)), borderColor:'#6b2fd6', tension:.2, pointRadius:3 },
+      { label:'Con gastos', data: asc.map(r => r.costo_con_gastos_usd != null ? Number(r.costo_con_gastos_usd) : null), borderColor:'#f5c518', tension:.2, pointRadius:3, spanGaps:true }] },
+      options:{ maintainAspectRatio:false, scales:{ y:{ title:{ display:true, text:'U$S' } } } } });
+    $$('[data-c]', el).forEach(tr => tr.onclick = () => { close(); nuevaCompra(Number(tr.dataset.c)); });
+    const fb = $('#fb', el); if (fb) fb.onclick = () => { close(); fichaBase(it.mp_base_id); };
+    $('#hp', el).onclick = () => { close(); fichaPrecio(itemId); };
+    $('#xl', el).onclick = () => descargarXLSX('Compras_' + (it.codigo || itemId), { Compras: sub.map(r => ({ Fecha: fd(r.fecha), OC: r.oc, Proveedor: pmap[r.proveedor_id] || '', Lote: r.lote_proveedor, Cantidad: Number(r.cantidad), Moneda: r.moneda,
+      Precio: Number(r.precio_unit), 'Costo unit. U$S': Number(r.precio_unit_usd), 'Costo unit. total U$S (incluye gastos)': r.costo_con_gastos_usd != null ? Number(r.costo_con_gastos_usd) : null, 'Total U$S': Number(r.total_usd), Factura: r.factura_nro,
+      Entrega: r.fecha_entrega ? fd(r.fecha_entrega) : '', Pago: r.fecha_pago ? fd(r.fecha_pago) : '' })) }, { titulo: 'Compras de materia prima', filtros: [['Materia prima', it.codigo + ' · ' + it.nombre], ['Período', fd(d) + ' al ' + fd(h)]] });
+  });
+}
+
+function detalleProvGasto(provId, sub, todas, d, h){
+  const nombre = (S.prov.find(p => p.id === provId) || {}).nombre || 'Sin proveedor';
+  const usdT = sub.reduce((s, r) => s + Number(r.total_usd || 0), 0);
+  const pendEnt = sub.filter(r => !r.fecha_entrega && r.origen !== 'importacion').length, pendPago = sub.filter(r => !r.fecha_pago && r.origen !== 'importacion').length;
+  const porMP = {}; sub.forEach(r => { const k = r.item_id; porMP[k] = porMP[k] || { n:0, cant:0, usd:0 }; porMP[k].n++; porMP[k].cant += Number(r.cantidad || 0); porMP[k].usd += Number(r.total_usd || 0); });
+  modal(`<h2>${esc(nombre)}</h2><p class="muted small" style="margin-top:-6px">Pedidos realizados del ${fd(d)} al ${fd(h)}</p>
+    <div class="grid">
+      <div class="kpi"><div class="l">Pedidos</div><div class="v">${sub.length}</div></div>
+      <div class="kpi"><div class="l">Total U$S</div><div class="v">${nf(usdT,0)}</div></div>
+      <div class="kpi"><div class="l">Materias primas distintas</div><div class="v">${Object.keys(porMP).length}</div></div>
+      <div class="kpi"><div class="l">Pendientes</div><div class="v" style="font-size:18px">${pendEnt} entrega · ${pendPago} pago</div></div>
+    </div>
+    <h3>Pedidos</h3>
+    <input id="qp" placeholder="Buscar en los pedidos (materia prima, OC, factura)…" style="margin-bottom:6px">
+    <div class="tw" style="max-height:360px" id="tp"></div>
+    <h3>Resumen por materia prima</h3>
+    <div class="tw" style="max-height:220px"><table><thead><tr><th>Materia prima</th><th class="n">Pedidos</th><th class="n">Cantidad</th><th class="n">U$S</th><th class="n">U$S prom.</th></tr></thead><tbody>
+      ${Object.entries(porMP).sort((a, b) => b[1].usd - a[1].usd).map(([k, x]) => { const it = S.itemById[k] || {}; return `<tr><td><b>${esc(it.codigo)}</b> ${esc(it.nombre)}</td><td class="n">${x.n}</td><td class="n">${nf(x.cant,0)} ${esc(it.unidad || '')}</td><td class="n">${nf(x.usd,0)}</td><td class="n">${x.cant > 0 ? nf(x.usd / x.cant, 3) : '—'}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="mfoot"><button class="btn sec" id="xl">⬇ Excel</button><button class="btn sec" data-close>Cerrar</button></div>`, (el, close) => {
+    el.classList.add('ancho');
+    const dibujar = () => { const t = $('#qp', el).value.trim().toUpperCase();
+      const f = sub.filter(r => { const it = S.itemById[r.item_id] || {}; return !t || [it.codigo, it.nombre, r.oc, r.factura_nro, r.remito, r.lote_proveedor].join(' ').toUpperCase().includes(t); });
+      $('#tp', el).innerHTML = `<table><thead><tr><th>Fecha</th><th>OC</th><th>Materia prima</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Total U$S</th><th>Factura</th><th>Cond. pago</th><th>Entrega</th><th>Pago</th></tr></thead><tbody>
+        ${f.map(r => { const it = S.itemById[r.item_id] || {}; return `<tr class="click" data-c="${r.id}"><td class="nowrap">${fd(r.fecha)}</td><td class="small">${esc(r.oc || '')}</td><td><b>${esc(it.codigo)}</b> ${esc(it.nombre)}${r.lote_proveedor ? ` <span class="small muted">· lote ${esc(r.lote_proveedor)}</span>` : ''}</td>
+          <td class="n nowrap">${nf(r.cantidad,1)} ${esc(it.unidad || '')}</td><td class="n nowrap">${r.moneda === 'ARS' ? '$' : 'U$S'} ${nf(r.precio_unit,2)}</td><td class="n">${nf(r.total_usd,0)}</td>
+          <td class="small">${esc(r.factura_nro || '')}</td><td class="small">${esc(r.condicion_pago || '')}</td><td>${estadoEntrega(r)}</td><td>${estadoPago(r)}</td></tr>`; }).join('') || '<tr><td colspan=10 class="muted">Sin pedidos</td></tr>'}
+        ${f.length ? `<tr><td colspan=5><b>TOTAL (${f.length})</b></td><td class="n"><b>${nf(f.reduce((s, r) => s + Number(r.total_usd || 0), 0),0)}</b></td><td colspan=4></td></tr>` : ''}</tbody></table>`;
+      $$('[data-c]', el).forEach(tr => tr.onclick = () => { close(); nuevaCompra(Number(tr.dataset.c)); }); };
+    $('#qp', el).oninput = dibujar; dibujar();
+    $('#xl', el).onclick = () => descargarXLSX('Pedidos_' + nombre.replace(/[^\w]+/g, '_'), { Pedidos: sub.map(r => { const it = S.itemById[r.item_id] || {}; return { Fecha: fd(r.fecha), OC: r.oc, Código: it.codigo, 'Materia prima': it.nombre, Cantidad: Number(r.cantidad), Unidad: it.unidad,
+      Moneda: r.moneda, Precio: Number(r.precio_unit), 'Total U$S': Number(r.total_usd), Factura: r.factura_nro, 'Cond. pago': r.condicion_pago, Entrega: r.fecha_entrega ? fd(r.fecha_entrega) : '', Pago: r.fecha_pago ? fd(r.fecha_pago) : '' }; }) },
+      { titulo: 'Pedidos al proveedor', filtros: [['Proveedor', nombre], ['Período', fd(d) + ' al ' + fd(h)]] });
+  });
+}
 
 INF.prod = async el => {
   setPrint('Producción por mes', () => [['Desde', fd(V('#d'))], ['Hasta', fd(V('#h'))], ['Producto', V('#q')]]);
@@ -1805,12 +1902,12 @@ async function excelProduccion(desde, hastaExcl, titulo, sufijo){
 
 function descargarXLSX(nombre, hojas, opc = {}){
   const wb = XLSX.utils.book_new();
-  const f = filtrosLista();
+  const f = opc.filtros || filtrosLista(), titulo = opc.titulo || PRINT.titulo;
   Object.entries(hojas).forEach(([n, rows]) => {
     let ws;
     if (opc.sinEncabezado) ws = XLSX.utils.json_to_sheet(rows);
     else {
-      ws = XLSX.utils.aoa_to_sheet([[`ÜXELL PINTURAS — ${PRINT.titulo}`], [`Emitido el ${fd(hoy())} · Dólar BNA ${S.dolar ? nf(S.dolar,2) : '—'}`],
+      ws = XLSX.utils.aoa_to_sheet([[`ÜXELL PINTURAS — ${titulo}`], [`Emitido el ${fd(hoy())} · Dólar BNA ${S.dolar ? nf(S.dolar,2) : '—'}`],
         [f.length ? 'Filtros: ' + f.map(([k, v]) => `${k}: ${v}`).join(' · ') : 'Sin filtros'], []]);
       XLSX.utils.sheet_add_json(ws, rows, { origin: 'A5' });
       const cols = Object.keys(rows[0] || {}); ws['!cols'] = cols.map(c => ({ wch: Math.max(10, Math.min(45, c.length + 4)) }));
