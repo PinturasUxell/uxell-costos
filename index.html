@@ -1456,19 +1456,34 @@ async function editorPartida(id, plan){
         if (pr.tipo === 'interno') {
           const pc = chk(await sb.from('partidas').select('fecha,costo_granel_lt_usd').eq('id', P.id).single()), ant = S.val[pr.id];
           const u = pr.unidad || 'LT';
-          if (!(await confirmar(`<b>${esc(pr.codigo)} · ${esc(pr.nombre)}</b> es un producto de consumo interno (no se envasa: se usa como insumo).<br><br>
-            Al cerrar la partida <b>se va a actualizar su precio de costo</b> a <b>${usd(pc.costo_granel_lt_usd, 4)} por ${esc(u)}</b> con fecha <b>${fd(pc.fecha)}</b>, y entran ${nf(num(g('litros_producidos')),0)} ${esc(u)} a su stock.
+          if (!(await confirmar(`<b>${esc(pr.codigo)} · ${esc(pr.nombre)}</b> ${envases.length ? 'se usa también como insumo (está marcado como interno).<br><br>Al cerrar la partida se actualiza el <b>costo del producto</b> y además' : 'es un producto de consumo interno (no se envasa: se usa como insumo).<br><br>Al cerrar la partida'}
+            <b>se va a actualizar su precio de costo como insumo</b> a <b>${usd(pc.costo_granel_lt_usd, 4)} por ${esc(u)}</b> con fecha <b>${fd(pc.fecha)}</b>, y entran ${nf(num(g('litros_producidos')),0)} ${esc(u)} a su stock.
             ${ant ? `<br><span class="small muted">Precio anterior: ${usd(ant.costo_usd, 4)} del ${fd(ant.fecha)} (${esc(ant.origen)})${ant.costo_usd ? ' · variación ' + nf((pc.costo_granel_lt_usd / ant.costo_usd - 1) * 100, 1) + '%' : ''}.</span>` : ''}
             <br><br>¿Confirmás?`, 'Sí, cerrar y actualizar el precio'))) return;
-        } else if (!envases.length && !(await confirmar(`Esta partida no tiene envases cargados.<br><br>Si <b>${esc(pr.codigo)}</b> no se envasa porque se usa como insumo, tiene que estar marcado como <b>"Interno"</b> (Precios → ✎ Editar) para que se actualice su precio de costo al cerrar. Así como está, <b>no se actualiza ningún precio</b>.<br><br>¿Cerrar igual?`, 'Cerrar igual'))) return;
+        } else {
+          const pc = chk(await sb.from('partidas').select('fecha,costo_granel_lt_usd,costo_envasado_lt_usd').eq('id', P.id).single());
+          const ant = chk(await sb.from('v_lista_costos').select('nro,fecha,costo_granel_lt_usd,costo_envasado_lt_usd').eq('producto_id', pr.id).maybeSingle());
+          const posterior = ant && ant.fecha > pc.fecha;
+          if (!(await confirmar(`<b>${esc(pr.codigo)} · ${esc(pr.nombre)}</b> es un producto terminado.<br><br>
+            Al cerrar la partida <b>se va a actualizar el costo del producto</b>: granel <b>${usd(pc.costo_granel_lt_usd, 4)} por litro</b>${envases.length && pc.costo_envasado_lt_usd ? ` y envasado <b>${usd(pc.costo_envasado_lt_usd, 4)} por litro</b>` : ''}, con fecha <b>${fd(pc.fecha)}</b>.
+            ${ant ? `<br><span class="small muted">Costo anterior: granel ${usd(ant.costo_granel_lt_usd, 4)} de la partida ${esc(ant.nro)} del ${fd(ant.fecha)}${ant.costo_granel_lt_usd ? ' · variación ' + nf((pc.costo_granel_lt_usd / ant.costo_granel_lt_usd - 1) * 100, 1) + '%' : ''}.</span>` : ''}
+            ${posterior ? `<br><br><b style="color:var(--warn)">Atención:</b> ya hay una partida con fecha posterior (${fd(ant.fecha)}); el costo vigente seguirá siendo el de esa partida.` : ''}
+            ${!envases.length ? `<br><br><b style="color:var(--warn)">No hay envases cargados.</b> Si este producto no se envasa porque se usa como insumo, tiene que estar marcado como <b>"Interno"</b> (Precios → ✎ Editar) para que actualice el precio del insumo.` : ''}
+            <br><br>¿Confirmás?`, 'Sí, cerrar y actualizar el costo'))) return;
+        }
         chk(await sb.rpc('cerrar_partida', { p_id: P.id }));
+        if (pr.tipo !== 'interno') {
+          const nc = chk(await sb.from('v_lista_costos').select('nro,costo_granel_lt_usd').eq('producto_id', pr.id).maybeSingle());
+          if (nc && String(nc.nro) === String(P.nro)) toast(`Costo de ${pr.codigo} actualizado: granel ${usd(nc.costo_granel_lt_usd, 4)} por litro (partida ${P.nro})`);
+          else toast(`Partida ${P.nro} cerrada. El costo vigente de ${pr.codigo} sigue siendo el de una partida con fecha posterior`, true);
+        }
         if (pr.tipo === 'interno') {
           const nv = chk(await sb.from('v_ultima_valuacion').select('*').eq('item_id', pr.id).maybeSingle());
           if (nv && nv.partida_id === P.id) toast(`Precio de ${pr.codigo} actualizado: ${usd(nv.costo_usd, 4)} al ${fd(nv.fecha)}`);
           else toast(`Atención: la partida se cerró pero el último precio de ${pr.codigo} sigue siendo otro (hay una valuación con fecha posterior)`, true);
         }
         if (plan?.plan_id) await sb.from('planes_produccion').update({ estado: 'realizado', actualizado_en: new Date().toISOString() }).eq('id', plan.plan_id);
-        await recargarVal(); close(); if (pr.tipo !== 'interno') toast(`Partida ${P.nro} cerrada`); VISTAS._reloadProd && VISTAS._reloadProd();
+        await recargarVal(); close(); VISTAS._reloadProd && VISTAS._reloadProd();
       });
     }
     const del = $('#del', el); if (del) del.onclick = async () => { if (await confirmar('¿Eliminar este borrador?', 'Eliminar')) guard(async () => { chk(await sb.from('partidas').delete().eq('id', P.id)); close(); toast('Eliminado'); VISTAS._reloadProd && VISTAS._reloadProd(); }); };
