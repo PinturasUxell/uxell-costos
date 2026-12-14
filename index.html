@@ -2566,9 +2566,9 @@ VISTAS['f-inicio'] = async app => {
     <div class="card"><h2>Litros vendidos por mes</h2><div class="chartbox" style="height:280px"><canvas id="chV"></canvas></div></div>
     <div class="top3" style="margin-top:12px">
       <div class="card"><h2>Productos más vendidos · ${esc(nombreMes)}</h2>${tablaTop(prods.slice(0, 10), 'l')}</div>
-      <div class="card"><h2>Top 1 litro</h2>${tablaTop(topPres(1), 'u')}</div>
-      <div class="card"><h2>Top 10 litros</h2>${tablaTop(topPres(10), 'u')}</div>
-      <div class="card"><h2>Top 20 litros</h2>${tablaTop(topPres(20), 'u')}</div>
+      <div class="card"><h2>Facturación 1 Litro</h2>${tablaTop(topPres(1), 'u')}</div>
+      <div class="card"><h2>Facturación 10 Litros</h2>${tablaTop(topPres(10), 'u')}</div>
+      <div class="card"><h2>Facturación 20 Litros</h2>${tablaTop(topPres(20), 'u')}</div>
     </div>`;
   new Chart($('#chV', app), { type:'bar', data:{ labels: lista12.map(m => nomMesC(m)),
     datasets:[{ label: 'Litros', data: lista12.map(m => Number(pm[m]?.litros || 0)), backgroundColor: lista12.map(m => m === mesSel ? '#f5c518' : '#6b2fd6') },
