@@ -2619,7 +2619,7 @@ VISTAS['f-ventas'] = async app => {
 let infFact = 'evo', evoFact = { cod: '', desde: null, hasta: null, pres: '' }, mixFact = { desde: null, hasta: null, q: '', soloAmbos: false };
 VISTAS['f-informes'] = async app => {
   const ult = await ultimoMesVentas();
-  app.innerHTML = `<h1>Informes de facturación</h1><div class="seg" id="inf" style="margin-bottom:10px"><button data-i="evo">Evolución de un producto</button><button data-i="mix">Fabricado vs. facturado</button></div><div id="out"></div>`;
+  app.innerHTML = `<h1>Informes de facturación</h1><div class="seg" id="inf" style="margin-bottom:10px"><button data-i="evo">Evolución de un producto</button><button data-i="mix">Fabricado vs. Facturado</button></div><div id="out"></div>`;
   const pinta = () => { $$('#inf button', app).forEach(b => b.classList.toggle('on', b.dataset.i === infFact)); return (infFact === 'evo' ? INFF.evo : INFF.mix)($('#out', app), ult); };
   $$('#inf button', app).forEach(b => b.onclick = () => { infFact = b.dataset.i; guard(pinta); });
   await pinta();
@@ -2666,7 +2666,7 @@ INFF.evo = async (el, ult) => {
 };
 INFF.mix = async (el, ult) => {
   mixFact.desde = mixFact.desde || mesMas(ult, -11); mixFact.hasta = mixFact.hasta || ult;
-  setPrint('Fabricado vs. facturado', () => [['Desde', mesLargo(perIni(mixFact.desde))], ['Hasta', mesLargo(perIni(mixFact.hasta))], ['Búsqueda', mixFact.q], ['Solo con fabricación y venta', mixFact.soloAmbos ? 'sí' : '']]);
+  setPrint('Fabricado vs. Facturado', () => [['Desde', mesLargo(perIni(mixFact.desde))], ['Hasta', mesLargo(perIni(mixFact.hasta))], ['Búsqueda', mixFact.q], ['Solo con fabricación y venta', mixFact.soloAmbos ? 'sí' : '']]);
   el.innerHTML = `<div class="bar"><label class="small">Desde</label><input type="month" id="md" value="${mixFact.desde}" style="max-width:160px"><label class="small">Hasta</label><input type="month" id="mh" value="${mixFact.hasta}" style="max-width:160px">
     <input class="grow" id="mq" placeholder="Buscar producto…" value="${esc(mixFact.q)}"><label class="small"><input type="checkbox" id="ma" style="width:auto" ${mixFact.soloAmbos ? 'checked' : ''}> solo con fabricación y venta</label>
     <button class="btn sec" id="xls">Excel</button><button class="btn sec" onclick="imprimir()">Imprimir</button></div><div id="r"><p class="muted">Cargando…</p></div>`;
@@ -2686,7 +2686,7 @@ INFF.mix = async (el, ult) => {
     const fm = {}, vm = {}; fab.forEach(f => { const k = f.periodo.slice(0,7); fm[k] = (fm[k] || 0) + Number(f.litros); }); ven.forEach(v => { const k = v.periodo.slice(0,7); vm[k] = (vm[k] || 0) + Number(v.litros); });
     $('#r', el).innerHTML = `<div class="grid"><div class="kpi"><div class="l">Litros fabricados</div><div class="v">${nf(tf,0)}</div></div><div class="kpi"><div class="l">Litros facturados</div><div class="v">${nf(tv,0)}</div></div>
       <div class="kpi"><div class="l">Diferencia (fabricado − facturado)</div><div class="v" style="color:${tf - tv >= 0 ? 'var(--ok)' : 'var(--bad)'}">${nf(tf - tv, 0)}</div><div class="l">${tv ? 'facturado = ' + nf(tv / tf * 100, 1) + '% de lo fabricado' : ''}</div></div></div>
-      <div class="card" style="margin-top:10px"><h2>Fabricado vs. facturado por mes</h2><div class="chartbox" style="height:280px"><canvas id="chM"></canvas></div></div>
+      <div class="card" style="margin-top:10px"><h2>Fabricado vs. Facturado por mes</h2><div class="chartbox" style="height:280px"><canvas id="chM"></canvas></div></div>
       <div class="card"><div class="tw"><table><thead><tr><th>Producto</th><th class="n">Partidas</th><th class="n">Litros fabricados</th><th class="n">Litros facturados</th><th class="n">Diferencia</th><th class="n">Facturado / fabricado</th></tr></thead><tbody>
       ${lista.map(x => `<tr><td><b>${esc(x.codigo)}</b> ${esc(x.nombre)}${x.vinc ? '' : ' <span class="badge b-gray" title="El código del BAS no coincide con ningún producto de Costos">sin vincular</span>'}</td><td class="n">${x.partidas || ''}</td>
         <td class="n">${nf(x.fab,0)}</td><td class="n">${nf(x.ven,0)}</td><td class="n" style="color:${x.fab - x.ven >= 0 ? 'inherit' : 'var(--bad)'}">${nf(x.fab - x.ven,0)}</td><td class="n">${x.fab > 0 ? nf(x.ven / x.fab * 100, 0) + '%' : '—'}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">Sin datos</td></tr>'}
