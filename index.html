@@ -541,7 +541,7 @@ VISTAS.compras = async app => {
       </div>
       <input class="grow" id="q" placeholder="Buscar insumo, proveedor, OC…">
       <input type="month" id="mes" style="max-width:170px">
-      ${can('compras') ? '<button class="btn" id="nueva">+ Nueva compra</button>' : ''}
+      ${can('compras') ? '<button class="btn" id="nueva">+ Nueva orden de compra</button>' : ''}
     </div>
     <div class="card"><div class="tw" id="tabla"><p class="muted">Cargando…</p></div></div>`;
   const draw = async () => {
@@ -552,7 +552,7 @@ VISTAS.compras = async app => {
     setPrint('Compras de materia prima', () => [['Filtro', segTxt('#seg')], ['Mes', V('#mes')], ['Búsqueda', V('#q')]]);
     let qb = () => {
       let q = sb.from('compras').select('*').order('fecha', {ascending:false}).order('id', {ascending:false});
-      if (filtroCompras === 'pend_ent') q = q.is('fecha_entrega', null).eq('origen','app');
+      if (filtroCompras === 'pend_ent') q = q.eq('entrega_total', false).eq('origen','app');
       if (filtroCompras === 'pend_pago') q = q.is('fecha_pago', null).eq('origen','app');
       const m = $('#mes', app).value;
       if (m) { const [y, mm] = m.split('-').map(Number); const fin = new Date(y, mm, 1).toISOString().slice(0,10); q = q.gte('fecha', m + '-01').lt('fecha', fin); }
@@ -563,7 +563,10 @@ VISTAS.compras = async app => {
     const pmap = Object.fromEntries(S.prov.map(p => [p.id, p.nombre]));
     if (t) rows = rows.filter(r => { const i = S.itemById[r.item_id] || {}; return (i.codigo + ' ' + i.nombre + ' ' + (pmap[r.proveedor_id]||'') + ' ' + (r.oc||'') + ' ' + (r.factura_nro||'')).toUpperCase().includes(t); });
     const ids = rows.filter(r => r.origen !== 'importacion').map(r => r.id), est = {}, impE = {};
-    for (let i = 0; i < ids.length; i += 200) chk(await sb.from('v_compras_pagos').select('*').in('compra_id', ids.slice(i, i + 200))).forEach(x => est[x.compra_id] = x);
+    const pedIds = [...new Set(rows.filter(r => r.origen !== 'importacion' && r.pedido_id).map(r => r.pedido_id))], estP = {};
+    for (let i = 0; i < pedIds.length; i += 200) chk(await sb.from('v_pedidos_pagos').select('*').in('pedido_id', pedIds.slice(i, i + 200))).forEach(x => estP[x.pedido_id] = x);
+    rows.forEach(r => { if (r.pedido_id && estP[r.pedido_id]) est[r.id] = estP[r.pedido_id]; });
+    const nPed = {}; rows.forEach(r => { if (r.pedido_id) nPed[r.pedido_id] = (nPed[r.pedido_id] || 0) + 1; });
     const impIds = [...new Set(rows.filter(r => r.importacion_id).map(r => r.importacion_id))];
     for (let i = 0; i < impIds.length; i += 200) chk(await sb.from('v_importaciones').select('id,fecha_bl,estado_pago,pagado,importe,ultimo_pago').in('id', impIds.slice(i, i + 200))).forEach(x => impE[x.id] = x);
     const pagoBadge = r => { if (r.importacion_id && impE[r.importacion_id]) { const e = impE[r.importacion_id];
@@ -574,10 +577,10 @@ VISTAS.compras = async app => {
       return `<span class="badge b-ok">${fd(e.ultimo_pago)}</span>`; };
     $('#tabla', app).innerHTML = rows.length ? `<table><thead><tr><th>Fecha</th><th>Insumo</th><th class="hm">Proveedor</th><th class="n">Cantidad</th><th class="n hm">Precio</th><th class="n hm">Costo unit. U$S</th><th class="n">Costo unit. total U$S <span class="small" style="font-weight:400">(c/gastos)</span></th><th>Entrega</th><th>Pago</th></tr></thead><tbody>${
       rows.map(r => { const i = S.itemById[r.item_id] || {};
-        return `<tr class="click" data-id="${r.id}"><td class="nowrap">${fd(r.fecha)}</td><td>${r.origen_mercaderia === 'importada' ? `<span class="badge b-info" title="Importada${r.importacion_id && impE[r.importacion_id]?.fecha_bl ? ' · BL ' + fd(impE[r.importacion_id].fecha_bl) : ''}">IMP${r.importacion_id && impE[r.importacion_id]?.fecha_bl ? ' · BL ' + fd(impE[r.importacion_id].fecha_bl) : ''}</span> ` : ''}<b>${esc(i.codigo)}</b> ${esc(i.nombre)}${r.lote_proveedor ? ` <span class="small muted">· lote ${esc(r.lote_proveedor)}</span>` : ''}</td><td class="hm">${esc(pmap[r.proveedor_id]||'—')}</td>
+        return `<tr class="click" data-id="${r.id}"><td class="nowrap">${fd(r.fecha)}${r.oc ? `<div class="small muted">OC ${esc(r.oc)}</div>` : ''}</td><td>${nPed[r.pedido_id] > 1 ? `<span class="badge b-gray" title="Orden con ${nPed[r.pedido_id]} insumos">orden ×${nPed[r.pedido_id]}</span> ` : ''}${r.origen_mercaderia === 'importada' ? `<span class="badge b-info" title="Importada${r.importacion_id && impE[r.importacion_id]?.fecha_bl ? ' · BL ' + fd(impE[r.importacion_id].fecha_bl) : ''}">IMP${r.importacion_id && impE[r.importacion_id]?.fecha_bl ? ' · BL ' + fd(impE[r.importacion_id].fecha_bl) : ''}</span> ` : ''}<b>${esc(i.codigo)}</b> ${esc(i.nombre)}${r.lote_proveedor ? ` <span class="small muted">· lote ${esc(r.lote_proveedor)}</span>` : ''}</td><td class="hm">${esc(pmap[r.proveedor_id]||'—')}</td>
         <td class="n">${nf(r.cantidad,1)} ${esc(i.unidad||'')}</td><td class="n hm">${r.moneda==='ARS'?'$':'U$S'} ${nf(r.precio_unit,2)}</td>
         <td class="n hm">${nf(r.precio_unit_usd,3)}</td><td class="n">${r.costo_con_gastos_usd != null ? nf(r.costo_con_gastos_usd,3) : '<span class="muted small">sin entrega</span>'}</td>
-        <td>${r.fecha_entrega ? `<span class="badge b-ok">${fd(r.fecha_entrega)}</span>` : (r.origen==='importacion' ? '<span class="badge b-gray">planilla</span>' : '<span class="badge b-warn">pendiente</span>')}</td>
+        <td>${estadoEntrega(r)}</td>
         <td>${pagoBadge(r)}</td></tr>`; }).join('')
     }</tbody></table>` : '<p class="muted">No hay compras para mostrar.</p>';
     $$('tr[data-id]', app).forEach(tr => tr.onclick = () => nuevaCompra(Number(tr.dataset.id)));
@@ -716,172 +719,222 @@ async function editorImportacion(id, onDone){
 }
 
 async function nuevaCompra(id, pre){
-  let c = { fecha: hoy(), moneda:'USD', cotizacion: S.dolar, flete:0, seguro:0, otros_gastos:0, ...(pre || {}) };
-  if (id) c = chk(await sb.from('compras').select('*').eq('id', id).single());
+  // ---- cargar la orden (cabecera + insumos + entregas + pagos)
+  let P = { fecha: hoy(), moneda:'USD', cotizacion: S.dolar, origen_mercaderia: 'nacional', origen: 'app', ...(pre || {}) }, L = [], pagos0 = [];
+  if (id) {
+    const c0 = chk(await sb.from('compras').select('*').eq('id', id).single());
+    if (c0.pedido_id) P = chk(await sb.from('pedidos_compra').select('*').eq('id', c0.pedido_id).single());
+    else P = { fecha: c0.fecha, proveedor_id: c0.proveedor_id, oc: c0.oc, moneda: c0.moneda, cotizacion: c0.cotizacion, condicion_pago: c0.condicion_pago, factura_nro: c0.factura_nro, origen_mercaderia: c0.origen_mercaderia, importacion_id: c0.importacion_id, origen: c0.origen };
+    L = c0.pedido_id ? chk(await sb.from('compras').select('*').eq('pedido_id', c0.pedido_id).order('id')) : [c0];
+    const ids = L.map(l => l.id);
+    const ents = chk(await sb.from('entregas_compra').select('*').in('compra_id', ids).order('fecha').order('id'));
+    L.forEach(l => l.entregas = ents.filter(e => e.compra_id === l.id).map(e => ({ ...e })));
+    if (P.id) pagos0 = chk(await sb.from('pagos_compra').select('*').eq('pedido_id', P.id).order('fecha').order('id'));
+  }
+  if (!L.length) L = [{ _nuevo: true, entregas: [], entrega_total: false }];
+  L.forEach((l, k) => l._k = k);
   const imps = chk(await sb.from('importaciones').select('id,empresa,descripcion,factura,fecha_bl,importe,moneda').order('fecha_bl', { ascending:false, nullsFirst:true }).order('id', { ascending:false }).limit(300));
   const impTxt = i => `${i.fecha_bl ? 'BL ' + fd(i.fecha_bl) : 'sin BL'} · ${i.empresa} · ${i.descripcion}${i.factura ? ' · fact. ' + i.factura : ''}`;
-  const pagos0 = id ? chk(await sb.from('pagos_compra').select('*').eq('compra_id', id).order('fecha').order('id')) : [];
-  const ro = !can('compras');
-  const item = c.item_id ? S.itemById[c.item_id] : null;
-  const provNombre = c.proveedor_id ? (S.prov.find(p => p.id === c.proveedor_id)||{}).nombre : '';
-  const v = (k, d='') => c[k] ?? d;
-  modal(`<h2>${id ? 'Compra' : 'Nueva compra'}</h2>
-    ${c.origen==='importacion' ? `<div class="alert info small">Importada de las planillas viejas. ${esc(c.nota||'')}. No mueve stock ni precios.</div>` : ''}
-    <h3>1 · Pedido</h3>
-    <div class="seg" id="origM" style="margin-bottom:8px"><button data-o="nacional" class="${c.origen_mercaderia !== 'importada' ? 'on' : ''}" ${ro?'disabled':''}>🇦🇷 Nacional</button><button data-o="importada" class="${c.origen_mercaderia === 'importada' ? 'on' : ''}" ${ro?'disabled':''}>🚢 Importada</button></div>
-    <div class="row">
-      <div style="flex:2 1 260px"><label class="f">Insumo / envase</label><button class="btn sec" id="pick" style="width:100%;text-align:left" ${ro?'disabled':''}>${item ? esc(item.codigo + ' · ' + item.nombre) : 'Elegir…'}</button></div>
-      <div><label class="f">Fecha de compra</label><input type="date" id="fecha" value="${v('fecha')}"></div>
-    </div>
+  const ro = !can('compras'), esPlanilla = P.origen === 'importacion';
+  const provNombre = P.proveedor_id ? (S.prov.find(p => p.id === P.proveedor_id)||{}).nombre : '';
+  const v = (k, d='') => P[k] ?? d;
+  const borrados = [];
+  modal(`<h2>${id ? 'Orden de compra' : 'Nueva orden de compra'}${L.length > 1 ? ` <span class="muted small">(${L.length} insumos)</span>` : ''}</h2>
+    ${esPlanilla ? `<div class="alert info small">Importada de las planillas viejas. ${esc(L[0].nota||'')}. No mueve stock ni precios.</div>` : ''}
+    <h3>1 · Datos de la orden</h3>
+    <div class="seg" id="origM" style="margin-bottom:8px"><button data-o="nacional" class="${P.origen_mercaderia !== 'importada' ? 'on' : ''}" ${ro?'disabled':''}>🇦🇷 Nacional</button><button data-o="importada" class="${P.origen_mercaderia === 'importada' ? 'on' : ''}" ${ro?'disabled':''}>🚢 Importada</button></div>
     <div class="row">
       <div style="flex:2 1 220px"><label class="f">Proveedor</label><input id="prov" list="provs" value="${esc(provNombre)}" placeholder="Escribí o elegí"><datalist id="provs">${S.prov.map(p => `<option value="${esc(p.nombre)}">`).join('')}</datalist></div>
+      <div><label class="f">Fecha de compra</label><input type="date" id="fecha" value="${v('fecha')}"></div>
       <div><label class="f">Nº OC / pedido</label><input id="oc" value="${esc(v('oc'))}"></div>
     </div>
     <div class="row">
-      <div><label class="f">Cantidad facturada <span id="uni">${item ? esc(item.unidad) : ''}</span> <span class="small muted" title="Es la que se multiplica por el precio: da el total a pagar">· base del total</span></label><input inputmode="decimal" id="cantidad" value="${v('cantidad')}"></div>
-      <div><label class="f">Cant. pedida / unidad pedido <span class="small muted" title="Lo que se pidió, en la unidad del proveedor (tambores, bolsas…). Es informativo.">· informativa</span></label><div class="row" style="gap:4px"><input inputmode="decimal" id="cant_pedida" value="${v('cant_pedida')}" placeholder="ej. 4"><input id="unid_pedida" value="${esc(v('unid_pedida'))}" placeholder="TB, bolsa…"></div></div>
-    </div>
-    <div class="row">
-      <div><label class="f">Moneda</label><select id="moneda"><option ${c.moneda==='USD'?'selected':''}>USD</option><option value="ARS" ${c.moneda==='ARS'?'selected':''}>ARS (pesos)</option></select></div>
-      <div><label class="f">Precio unitario</label><input inputmode="decimal" id="precio_unit" value="${v('precio_unit')}"></div>
+      <div><label class="f">Moneda</label><select id="moneda"><option ${P.moneda==='USD'?'selected':''}>USD</option><option value="ARS" ${P.moneda==='ARS'?'selected':''}>ARS (pesos)</option></select></div>
       <div><label class="f">Dólar BNA del día</label><input inputmode="decimal" id="cotizacion" value="${v('cotizacion')}"></div>
-    </div>
-    <div class="row">
       <div><label class="f">Condición de pago</label><input id="condicion_pago" value="${esc(v('condicion_pago'))}" placeholder="ej. 30 días"></div>
-      <div><label class="f">Fecha estimada entrega</label><input type="date" id="fecha_estimada" value="${v('fecha_estimada')}"></div>
       <div><label class="f">Nº factura</label><input id="factura_nro" value="${esc(v('factura_nro'))}"></div>
-      <div><label class="f">Lote del proveedor</label><input id="lote_proveedor" value="${esc(v('lote_proveedor'))}" placeholder="opcional"></div>
     </div>
-    <div id="impBox" class="card" style="background:#eef6ff;margin:6px 0;${c.origen_mercaderia === 'importada' ? '' : 'display:none'}">
+    <div class="row" id="impTotBox"><div style="flex:1 1 260px"><label class="f"><b>Importe total de factura con impuestos</b> <span class="mon"></span></label><input inputmode="decimal" id="importe_factura_total" value="${v('importe_factura_total')}" placeholder="IVA, percepciones e impuestos incluidos"></div>
+      <div style="flex:2 1 300px" class="small muted" id="impTotInfo"></div></div>
+    <div id="impBox" class="card" style="background:#eef6ff;margin:6px 0;display:none">
       <b>🚢 Datos de la importación</b> <span class="small muted">— la deuda y los pagos al proveedor del exterior se llevan en la importación</span>
       <div class="row"><div style="flex:3 1 300px"><label class="f">Importación (operación de comercio exterior)</label>
-        <select id="impSel" ${ro?'disabled':''}><option value="nueva">+ Nueva importación…</option>${imps.map(i => `<option value="${i.id}" ${c.importacion_id === i.id ? 'selected' : ''}>${esc(impTxt(i))}</option>`).join('')}</select></div></div>
+        <select id="impSel" ${ro?'disabled':''}><option value="nueva">+ Nueva importación…</option>${imps.map(i => `<option value="${i.id}" ${P.importacion_id === i.id ? 'selected' : ''}>${esc(impTxt(i))}</option>`).join('')}</select></div></div>
       <div class="row">
         <div><label class="f"><b>Fecha de BL</b> (conocimiento de embarque)</label><input type="date" id="imp_bl"></div>
         <div><label class="f">Factura del exterior</label><input id="imp_fact"></div>
-        <div><label class="f">Importe deuda proveedor</label><input inputmode="decimal" id="imp_importe" placeholder="vacío = precio × cantidad"></div>
+        <div><label class="f">Importe deuda proveedor</label><input inputmode="decimal" id="imp_importe" placeholder="vacío = total de los insumos"></div>
         <div style="flex:0 1 110px"><label class="f">Moneda</label><select id="imp_moneda">${['USD','EUR','CNY','ARS'].map(m => `<option>${m}</option>`).join('')}</select></div>
       </div>
       <div class="row" id="impNueva"><div><label class="f">Empresa del exterior</label><input id="imp_emp" placeholder="vacío = proveedor"></div><div><label class="f">País</label><input id="imp_pais"></div></div>
       <div id="impPagos" class="small"></div>
     </div>
-    <h3>2 · Entrega <span class="muted small">(lo recibido es lo que suma al stock)</span></h3>
-    <div class="row">
-      <div><label class="f">Fecha entrega</label><input type="date" id="fecha_entrega" value="${v('fecha_entrega')}"></div>
-      <div><label class="f">Remito</label><input id="remito" value="${esc(v('remito'))}"></div>
-      <div><label class="f">Cantidad recibida <span class="small muted" title="La definitiva: es la que entra al stock y sobre la que se reparte el costo con gastos">· definitiva</span></label><input inputmode="decimal" id="cant_recibida" value="${v('cant_recibida')}"></div>
-    </div>
-    <div class="row">
-      <div><label class="f">Flete <span class="mon"></span></label><input inputmode="decimal" id="flete" value="${v('flete',0)}"></div>
-      <div><label class="f">Seguro <span class="mon"></span></label><input inputmode="decimal" id="seguro" value="${v('seguro',0)}"></div>
-      <div><label class="f">Otros gastos <span class="mon"></span></label><input inputmode="decimal" id="otros_gastos" value="${v('otros_gastos',0)}"></div>
-    </div>
-    <div id="pagosNac"><h3>3 · Pagos <span class="muted small">(se puede cancelar en varios pagos)</span></h3>
-    ${c.origen === 'importacion' && c.fecha_pago ? `<p class="small muted">Según la planilla vieja: pagada el ${fd(c.fecha_pago)}.</p>` : ''}
+    <h3>2 · Insumos de la orden y entregas <span class="muted small">(cada insumo con sus entregas; lo recibido es lo que suma al stock)</span></h3>
+    <div id="lineas"></div>
+    ${ro || esPlanilla ? '' : '<button class="btn sec" id="addL" style="margin:4px 0 10px">+ Agregar otro insumo a esta orden</button>'}
+    <div id="pagosNac"><h3>3 · Pagos <span class="muted small">(de toda la orden; se puede cancelar en varios pagos)</span></h3>
+    ${esPlanilla && L[0].fecha_pago ? `<p class="small muted">Según la planilla vieja: pagada el ${fd(L[0].fecha_pago)}.</p>` : ''}
     <div class="tw"><table class="ln"><thead><tr><th>Fecha</th><th class="n">Importe</th><th>Moneda</th><th class="n">Dólar</th><th>Medio</th><th>Nota</th><th></th></tr></thead><tbody id="pagosB"></tbody></table></div>
     ${ro ? '' : '<button class="btn sec sm" id="addPago" style="margin-top:6px">+ Agregar pago</button>'}
     <div class="tot" id="saldoBox" style="margin-top:6px"></div></div>
-    <div class="card" style="background:#f7f3ff;margin-top:12px" id="calc"></div>
-    <div class="mfoot">${id && isAdmin() ? '<button class="btn bad" id="del">Eliminar</button>' : ''}<button class="btn sec" data-close>Cerrar</button>${ro ? '' : '<button class="btn" id="ok">Guardar</button>'}</div>`, (el, close) => {
-    let it = item, origenM = c.origen_mercaderia === 'importada' ? 'importada' : 'nacional', pagos = [];
+    <div class="card" style="background:#f7f3ff;margin-top:12px" id="totOrden"></div>
+    <div class="mfoot">${id && isAdmin() ? '<button class="btn bad" id="del">Eliminar orden</button>' : ''}<button class="btn sec" data-close>Cerrar</button>${ro ? '' : '<button class="btn" id="ok">Guardar</button>'}</div>`, (el, close) => {
+    el.classList.add('ancho');
+    let origenM = P.origen_mercaderia === 'importada' ? 'importada' : 'nacional', pagos = pagos0.map(p => ({ ...p }));
     const g = k => $('#'+k, el).value;
-    const verOrigen = () => { $('#impBox', el).style.display = origenM === 'importada' ? '' : 'none'; $('#pagosNac', el).style.display = origenM === 'importada' ? 'none' : ''; };
-    $$('#origM button', el).forEach(b => b.onclick = () => { origenM = b.dataset.o; $$('#origM button', el).forEach(x => x.classList.toggle('on', x === b)); verOrigen(); dibPagos(); });
-    const impAct = () => imps.find(i => String(i.id) === g('impSel'));
-    const verImp = async () => { const i = impAct(); $('#impNueva', el).style.display = i ? 'none' : '';
-      $('#imp_bl', el).value = i?.fecha_bl || ''; $('#imp_fact', el).value = i?.factura || (i ? '' : g('factura_nro')); $('#imp_importe', el).value = i ? i.importe : ''; $('#imp_moneda', el).value = i?.moneda || g('moneda');
-      ['imp_fact','imp_importe','imp_moneda'].forEach(k => $('#' + k, el).disabled = !!i || ro);
-      $('#impPagos', el).innerHTML = '';
-      if (i) { const v = chk(await sb.from('v_importaciones').select('pagado,saldo,estado_pago,n_pagos').eq('id', i.id).maybeSingle());
-        $('#impPagos', el).innerHTML = `Deuda ${i.moneda} ${nf(i.importe,2)} · pagado ${nf(v?.pagado || 0,2)} · saldo ${nf(v?.saldo ?? i.importe,2)} (${v?.n_pagos || 0} pagos) <button class="btn ghost sm" id="abrImp">Ver importación y pagos →</button>`;
-        $('#abrImp', el).onclick = () => { close(); editorImportacion(i.id, () => VISTAS._reloadCompras && VISTAS._reloadCompras()); }; } };
-    $('#impSel', el).onchange = () => guard(verImp);
-    if (!c.importacion_id && imps.length && c.origen_mercaderia !== 'importada') $('#impSel', el).value = 'nueva';
-    verOrigen(); guard(verImp);
-    const deudaAct = () => { const p = num(g('precio_unit')), q = num(g('cantidad')); return { d: p != null && q ? p * q : 0, m: g('moneda') }; };
-    const enMoneda = (pg, m) => { const cot = num(pg.cotizacion) || num(g('cotizacion')) || 1; const imp = num(pg.importe) || 0;
-      return pg.moneda === m ? imp : m === 'USD' ? imp / cot : imp * cot; };
+    const mon = () => g('moneda'), div = () => mon() === 'USD' ? 1 : (num(g('cotizacion')) || 0);
+    const sg = () => mon() === 'ARS' ? '$' : 'U$S';
+    const neto = () => L.reduce((s, l) => s + (num(l.precio_unit) || 0) * (num(l.cantidad) || 0), 0);
+    // ---------- líneas
+    const recib = l => l.entregas.reduce((s, e) => s + (num(e.cantidad) || 0), 0);
+    const dibLineas = () => {
+      $('#lineas', el).innerHTML = L.map((l, k) => { const it = l.item_id ? S.itemById[l.item_id] : null; const r = recib(l), q = num(l.cantidad) || 0;
+        const est = l.entrega_total ? '<span class="badge b-ok">Entrega total</span>' : r > 0 ? `<span class="badge b-info">Entrega parcial · ${nf(r,2)} de ${nf(q,2)}${q > r ? ' · faltan ' + nf(q - r, 2) : ''}</span>` : '<span class="badge b-warn">Sin entregas</span>';
+        return `<div class="card" style="border:1px solid #e4dcf7;margin-bottom:10px;padding:10px 12px" data-l="${k}">
+        <div class="row" style="align-items:flex-end">
+          <div style="flex:3 1 260px"><label class="f">Insumo ${L.length > 1 ? k + 1 : ''}</label><button class="btn sec" data-pick="${k}" style="width:100%;text-align:left" ${ro || esPlanilla ? 'disabled' : ''}>${it ? esc(it.codigo + ' · ' + it.nombre) : 'Elegir…'}</button></div>
+          <div style="flex:0 0 auto">${est}</div>
+          ${ro || esPlanilla || L.length < 2 || (!l._nuevo && !isAdmin()) ? '' : `<div style="flex:0 0 auto"><button class="btn ghost sm" data-xl="${k}" title="Quitar este insumo de la orden">🗑 Quitar</button></div>`}
+        </div>
+        <div class="row">
+          <div><label class="f">Cantidad facturada ${it ? esc(it.unidad) : ''} <span class="small muted" title="Es la que se multiplica por el precio">· base del total</span></label><input inputmode="decimal" data-f="cantidad" data-k="${k}" value="${l.cantidad ?? ''}"></div>
+          <div><label class="f">Precio unitario <span class="mon"></span></label><input inputmode="decimal" data-f="precio_unit" data-k="${k}" value="${l.precio_unit ?? ''}"></div>
+          <div><label class="f">Cant. pedida / unidad <span class="small muted">· informativa</span></label><div class="row" style="gap:4px"><input inputmode="decimal" data-f="cant_pedida" data-k="${k}" value="${l.cant_pedida ?? ''}" placeholder="ej. 4"><input data-f="unid_pedida" data-k="${k}" value="${esc(l.unid_pedida || '')}" placeholder="TB, bolsa…"></div></div>
+          <div><label class="f">Fecha estimada entrega</label><input type="date" data-f="fecha_estimada" data-k="${k}" value="${l.fecha_estimada || ''}"></div>
+          <div><label class="f">Lote del proveedor</label><input data-f="lote_proveedor" data-k="${k}" value="${esc(l.lote_proveedor || '')}" placeholder="opcional"></div>
+        </div>
+        <div class="tw"><table class="ln"><thead><tr><th>Entrega</th><th class="n">Cantidad recibida</th><th>Remito</th><th class="n">Flete</th><th class="n">Seguro</th><th class="n">Otros</th><th>Nota</th><th></th></tr></thead><tbody>
+          ${l.entregas.map((e, j) => `<tr><td><input type="date" data-e="${k}:${j}" data-ef="fecha" value="${e.fecha || ''}" ${ro?'readonly':''}></td>
+            <td class="n"><input inputmode="decimal" data-e="${k}:${j}" data-ef="cantidad" value="${e.cantidad ?? ''}" style="width:100px;text-align:right" ${ro?'readonly':''}></td>
+            <td><input data-e="${k}:${j}" data-ef="remito" value="${esc(e.remito || '')}" style="width:100px" ${ro?'readonly':''}></td>
+            <td class="n"><input inputmode="decimal" data-e="${k}:${j}" data-ef="flete" value="${e.flete || ''}" style="width:80px;text-align:right" ${ro?'readonly':''}></td>
+            <td class="n"><input inputmode="decimal" data-e="${k}:${j}" data-ef="seguro" value="${e.seguro || ''}" style="width:80px;text-align:right" ${ro?'readonly':''}></td>
+            <td class="n"><input inputmode="decimal" data-e="${k}:${j}" data-ef="otros_gastos" value="${e.otros_gastos || ''}" style="width:80px;text-align:right" ${ro?'readonly':''}></td>
+            <td><input data-e="${k}:${j}" data-ef="nota" value="${esc(e.nota || '')}" ${ro?'readonly':''}></td>
+            <td>${ro ? '' : `<button class="btn ghost sm" data-xe="${k}:${j}">✕</button>`}</td></tr>`).join('') || '<tr><td colspan=8 class="muted small">Todavía no se recibió nada de este insumo</td></tr>'}
+        </tbody></table></div>
+        <div class="row" style="align-items:center;margin-top:6px">
+          ${ro ? '' : `<button class="btn sec sm" data-ae="${k}" style="flex:0 0 auto">+ Registrar entrega</button>`}
+          <label class="small" style="flex:1 1 300px"><input type="checkbox" data-et="${k}" style="width:auto" ${l.entrega_total ? 'checked' : ''} ${ro?'disabled':''}> <b>Entrega total</b> — el proveedor no entrega más sobre este insumo (se cierra la entrega)</label>
+        </div>
+        <div class="small" data-calc="${k}" style="margin-top:6px"></div></div>`; }).join('');
+      $$('[data-f]', el).forEach(x => x.oninput = () => { L[x.dataset.k][x.dataset.f] = x.value; calcL(Number(x.dataset.k)); totales(); });
+      $$('[data-e]', el).forEach(x => x.oninput = () => { const [k, j] = x.dataset.e.split(':').map(Number); L[k].entregas[j][x.dataset.ef] = x.value; calcL(k); });
+      $$('[data-xe]', el).forEach(b => b.onclick = () => { const [k, j] = b.dataset.xe.split(':').map(Number); L[k].entregas.splice(j, 1); dibLineas(); });
+      $$('[data-ae]', el).forEach(b => b.onclick = () => { const l = L[Number(b.dataset.ae)]; const falta = Math.max((num(l.cantidad) || 0) - recib(l), 0);
+        l.entregas.push({ fecha: hoy(), cantidad: falta || '', remito: '', flete: 0, seguro: 0, otros_gastos: 0 }); dibLineas(); });
+      $$('[data-et]', el).forEach(c => c.onchange = () => { const l = L[Number(c.dataset.et)];
+        if (c.checked && !l.entregas.length) { c.checked = false; return toast('Primero registrá la entrega', true); }
+        l.entrega_total = c.checked; dibLineas(); });
+      $$('[data-xl]', el).forEach(b => b.onclick = () => { const k = Number(b.dataset.xl); if (L[k].id) borrados.push(L[k].id); L.splice(k, 1); dibLineas(); totales(); });
+      $$('[data-pick]', el).forEach(b => b.onclick = async () => { const x = await pickItem({ tipos:['mp','envase','interno'], titulo:'¿Qué se compró?' }); if (x) { L[Number(b.dataset.pick)].item_id = x.id; dibLineas(); } });
+      $$('.mon', el).forEach(s => s.textContent = '(' + mon() + ')');
+      L.forEach((l, k) => calcL(k)); totales();
+    };
+    const calcL = k => { const l = L[k], box = $(`[data-calc="${k}"]`, el); if (!box) return;
+      const it = l.item_id ? S.itemById[l.item_id] : null, p = num(l.precio_unit), q = num(l.cantidad), r = recib(l), d = div();
+      const gastos = l.entregas.reduce((s, e) => s + (num(e.flete) || 0) + (num(e.seguro) || 0) + (num(e.otros_gastos) || 0), 0);
+      const sin = p != null && d ? p / d : null;
+      const con = r > 0 && p != null && d ? (p * (l.entrega_total ? (q || r) : r) + gastos) / d / r : null;
+      const ant = it && S.val[it.id];
+      box.innerHTML = `Costo unitario sin gastos <b>${usd(sin, 4)}</b>${it ? ' / ' + esc(it.unidad) : ''} · con flete y seguro <b>${con ? usd(con, 4) : '—'}</b> · subtotal <b>${p != null && q ? sg() + ' ' + nf(p * q, 2) : '—'}</b>
+        ${l.entrega_total && r && q && Math.abs(r / q - 1) > 0.001 ? `<span style="color:var(--warn)"> · se recibió ${nf(r,2)} y se facturó ${nf(q,2)}: el costo se reparte sobre lo recibido</span>` : ''}
+        ${ant ? `<span class="muted"> · valuación anterior ${usd(ant.costo_usd, 4)} (${fd(ant.fecha)})${sin ? ', variación ' + nf(((con || sin) / ant.costo_usd - 1) * 100, 1) + '%' : ''}</span>` : ''}`; };
+    // ---------- totales y pagos
+    const deudaAct = () => { const t = num(g('importe_factura_total')); return { d: t != null ? t : neto(), m: mon() }; };
+    const totales = () => {
+      const n = neto(), t = num(g('importe_factura_total')), d = div();
+      $('#impTotInfo', el).innerHTML = n ? `Neto de los insumos: ${sg()} ${nf(n, 2)}${t != null ? ` · impuestos y otros: ${sg()} ${nf(t - n, 2)} (${nf(n ? (t / n - 1) * 100 : 0, 1)}%)` : ''}` : '';
+      $('#totOrden', el).innerHTML = `<div class="tot"><span>Total neto de la orden (${L.length} insumo${L.length > 1 ? 's' : ''})</span><b>${sg()} ${nf(n, 2)}${mon() === 'ARS' && d ? ' · ' + usd(n / d, 2) : ''}</b></div>
+        ${origenM === 'nacional' && t != null ? `<div class="tot"><span>Total de la factura con impuestos</span><b>${sg()} ${nf(t, 2)}${mon() === 'ARS' && d ? ' · ' + usd(t / d, 2) : ''}</b></div>` : ''}`;
+      saldo(); };
+    const enMoneda = (pg, m) => { const cot = num(pg.cotizacion) || num(g('cotizacion')) || 1; const imp = num(pg.importe) || 0; return pg.moneda === m ? imp : m === 'USD' ? imp / cot : imp * cot; };
     const saldo = () => { const { d, m } = deudaAct(); const pag = pagos.reduce((s, pg) => s + enMoneda(pg, m), 0);
       const est = pag <= 0 ? 'pendiente' : pag >= d - Math.max(0.01, d * 0.001) ? 'cancelada' : 'parcial';
-      $('#saldoBox', el).innerHTML = `<span>Deuda ${m === 'ARS' ? '$' : 'U$S'} ${nf(d,2)} · pagado ${nf(pag,2)}</span><b>${est === 'cancelada' ? '<span class="badge b-ok">Cancelada</span>' : `Saldo ${m === 'ARS' ? '$' : 'U$S'} ${nf(Math.max(d - pag, 0),2)} ${est === 'parcial' ? '<span class="badge b-info">parcial</span>' : '<span class="badge b-warn">pendiente</span>'}`}</b>`; };
+      $('#saldoBox', el).innerHTML = `<span>Deuda ${m === 'ARS' ? '$' : 'U$S'} ${nf(d,2)}${num(g('importe_factura_total')) != null ? ' (con impuestos)' : ''} · pagado ${nf(pag,2)}</span><b>${est === 'cancelada' ? '<span class="badge b-ok">Cancelada</span>' : `Saldo ${m === 'ARS' ? '$' : 'U$S'} ${nf(Math.max(d - pag, 0),2)} ${est === 'parcial' ? '<span class="badge b-info">parcial</span>' : '<span class="badge b-warn">pendiente</span>'}`}</b>`; };
     const dibPagos = () => {
       $('#pagosB', el).innerHTML = pagos.map((pg, k) => `<tr>
-        <td><input type="date" data-pk="${k}" data-f="fecha" value="${pg.fecha || ''}" ${ro?'readonly':''}></td>
-        <td class="n"><input inputmode="decimal" data-pk="${k}" data-f="importe" value="${pg.importe ?? ''}" style="width:120px;text-align:right" ${ro?'readonly':''}></td>
-        <td><select data-pk="${k}" data-f="moneda" style="min-width:78px" ${ro?'disabled':''}><option ${pg.moneda==='USD'?'selected':''}>USD</option><option value="ARS" ${pg.moneda==='ARS'?'selected':''}>ARS</option></select></td>
-        <td class="n"><input inputmode="decimal" data-pk="${k}" data-f="cotizacion" value="${pg.cotizacion ?? ''}" style="width:90px;text-align:right" ${ro?'readonly':''}></td>
-        <td><input data-pk="${k}" data-f="medio" value="${esc(pg.medio || '')}" placeholder="transferencia, echeq…" ${ro?'readonly':''}></td>
-        <td><input data-pk="${k}" data-f="nota" value="${esc(pg.nota || '')}" ${ro?'readonly':''}></td>
+        <td><input type="date" data-pk="${k}" data-pf="fecha" value="${pg.fecha || ''}" ${ro?'readonly':''}></td>
+        <td class="n"><input inputmode="decimal" data-pk="${k}" data-pf="importe" value="${pg.importe ?? ''}" style="width:120px;text-align:right" ${ro?'readonly':''}></td>
+        <td><select data-pk="${k}" data-pf="moneda" style="min-width:78px" ${ro?'disabled':''}><option ${pg.moneda==='USD'?'selected':''}>USD</option><option value="ARS" ${pg.moneda==='ARS'?'selected':''}>ARS</option></select></td>
+        <td class="n"><input inputmode="decimal" data-pk="${k}" data-pf="cotizacion" value="${pg.cotizacion ?? ''}" style="width:90px;text-align:right" ${ro?'readonly':''}></td>
+        <td><input data-pk="${k}" data-pf="medio" value="${esc(pg.medio || '')}" placeholder="transferencia, echeq…" ${ro?'readonly':''}></td>
+        <td><input data-pk="${k}" data-pf="nota" value="${esc(pg.nota || '')}" ${ro?'readonly':''}></td>
         <td>${ro ? '' : `<button class="btn ghost sm" data-px="${k}">✕</button>`}</td></tr>`).join('') || '<tr><td colspan=7 class="muted small">Sin pagos registrados</td></tr>';
-      $$('[data-pk]', el).forEach(x => x.addEventListener(x.tagName === 'SELECT' ? 'change' : 'input', () => { pagos[x.dataset.pk][x.dataset.f] = x.value; saldo(); }));
-      $$('[data-pk][data-f="fecha"]', el).forEach(x => x.addEventListener('change', async () => { const d = await dolarDe(x.value); const pg = pagos[x.dataset.pk]; if (d && !pg.cotizacion) { pg.cotizacion = d; dibPagos(); } }));
+      $$('[data-pk]', el).forEach(x => x.addEventListener(x.tagName === 'SELECT' ? 'change' : 'input', () => { pagos[x.dataset.pk][x.dataset.pf] = x.value; saldo(); }));
       $$('[data-px]', el).forEach(b => b.onclick = () => { pagos.splice(Number(b.dataset.px), 1); dibPagos(); });
       saldo(); };
-    pagos = pagos0.map(p => ({ ...p }));
-    dibPagos();
     const ap = $('#addPago', el); if (ap) ap.onclick = () => { const { d, m } = deudaAct(); const ya = pagos.reduce((s, pg) => s + enMoneda(pg, m), 0);
       pagos.push({ fecha: hoy(), importe: Math.max(Math.round((d - ya) * 100) / 100, 0) || '', moneda: m, cotizacion: S.dolar, medio: '' }); dibPagos(); };
-    const calc = () => {
-      const mon = g('moneda'); $$('.mon', el).forEach(s => s.textContent = '(' + mon + ')');
-      const cot = num(g('cotizacion')), p = num(g('precio_unit')), q = num(g('cantidad')), r = num(g('cant_recibida'));
-      const gastos = (num(g('flete'))||0) + (num(g('seguro'))||0) + (num(g('otros_gastos'))||0);
-      const div = mon === 'USD' ? 1 : cot;
-      const sin = p != null && div ? p / div : null;
-      const con = r && p != null && q && div ? (p*q + gastos) / div / r : null;
-      $('#calc', el).innerHTML = `
-        <div class="tot"><span>Costo unitario sin gastos</span><b>${usd(sin,4)} ${it ? '/' + esc(it.unidad) : ''}</b></div>
-        <div class="tot"><span>Costo unitario con flete y seguro (sobre lo recibido)</span><b>${con ? usd(con,4) : '<span class="muted">al registrar la entrega</span>'}</b></div>
-        <div class="tot"><span>Total de la compra</span><b>${p!=null && q ? (mon==='ARS' ? ars(p*q+gastos) + ' · ' : '') + usd((p*q+gastos)/(div||1),2) : '—'}</b></div>
-        ${r && q && Math.abs(r / q - 1) > 0.001 ? `<div class="small" style="color:var(--warn);margin-top:6px">Se recibió ${nf(r,2)} y se facturó ${nf(q,2)} (diferencia ${nf(r - q, 2)} ${it ? esc(it.unidad) : ''}). El stock toma lo recibido y el costo con gastos se reparte sobre lo recibido.</div>` : ''}
-        ${it && S.val[it.id] ? `<div class="small muted" style="margin-top:6px">Valuación anterior: ${usd(S.val[it.id].costo_usd,4)} (${fd(S.val[it.id].fecha)}, ${S.val[it.id].origen})${sin ? ' · variación ' + nf(((con||sin)/S.val[it.id].costo_usd - 1)*100,1) + '%' : ''}</div>` : ''}`;
-    };
-    $$('input,select', el).forEach(i => i.addEventListener('input', () => { calc(); saldo(); }));
-    $('#moneda', el).onchange = () => { calc(); if (g('moneda') === 'ARS') $('#cotizacion', el).focus(); };
-    $('#fecha', el).onchange = async () => { const d = await dolarDe(g('fecha')); if (d) { $('#cotizacion', el).value = d; calc(); } };
-    $('#cant_recibida', el).addEventListener('focus', () => { if (!g('cant_recibida') && g('cantidad')) $('#cant_recibida', el).value = g('cantidad'); });
-    $('#fecha_entrega', el).addEventListener('change', () => { if (!g('cant_recibida') && g('cantidad')) $('#cant_recibida', el).value = g('cantidad'); calc(); });
-    const pk = $('#pick', el); if (pk) pk.onclick = async () => { const x = await pickItem({ tipos:['mp','envase','interno'], titulo:'¿Qué se compró?' }); if (x) { it = x; pk.textContent = x.codigo + ' · ' + x.nombre; $('#uni', el).textContent = x.unidad; calc(); } };
-    calc();
-    const del = $('#del', el); if (del) del.onclick = async () => { if (await confirmar('¿Eliminar esta compra? También se borra su valuación y su entrada de stock.', 'Eliminar')) guard(async () => { chk(await sb.from('compras').delete().eq('id', id)); close(); toast('Eliminada'); await recargarVal(); VISTAS._reloadCompras && VISTAS._reloadCompras(); }); };
+    // ---------- importación
+    const verOrigen = () => { const imp = origenM === 'importada'; $('#impBox', el).style.display = imp ? '' : 'none'; $('#pagosNac', el).style.display = imp ? 'none' : ''; $('#impTotBox', el).style.display = imp ? 'none' : ''; totales(); };
+    $$('#origM button', el).forEach(b => b.onclick = () => { origenM = b.dataset.o; $$('#origM button', el).forEach(x => x.classList.toggle('on', x === b)); verOrigen(); });
+    const impAct = () => imps.find(i => String(i.id) === g('impSel'));
+    const verImp = async () => { const i = impAct(); $('#impNueva', el).style.display = i ? 'none' : '';
+      $('#imp_bl', el).value = i?.fecha_bl || ''; $('#imp_fact', el).value = i?.factura || (i ? '' : g('factura_nro')); $('#imp_importe', el).value = i ? i.importe : ''; $('#imp_moneda', el).value = i?.moneda || mon();
+      ['imp_fact','imp_importe','imp_moneda'].forEach(k => $('#' + k, el).disabled = !!i || ro);
+      $('#impPagos', el).innerHTML = '';
+      if (i) { const vi = chk(await sb.from('v_importaciones').select('pagado,saldo,estado_pago,n_pagos').eq('id', i.id).maybeSingle());
+        $('#impPagos', el).innerHTML = `Deuda ${i.moneda} ${nf(i.importe,2)} · pagado ${nf(vi?.pagado || 0,2)} · saldo ${nf(vi?.saldo ?? i.importe,2)} (${vi?.n_pagos || 0} pagos) <button class="btn ghost sm" id="abrImp">Ver importación y pagos →</button>`;
+        $('#abrImp', el).onclick = () => { close(); editorImportacion(i.id, () => VISTAS._reloadCompras && VISTAS._reloadCompras()); }; } };
+    $('#impSel', el).onchange = () => guard(verImp);
+    if (!P.importacion_id && imps.length) $('#impSel', el).value = 'nueva';
+    // ---------- eventos de cabecera
+    $('#importe_factura_total', el).oninput = totales;
+    $('#cotizacion', el).oninput = () => { L.forEach((l, k) => calcL(k)); totales(); };
+    $('#moneda', el).onchange = () => { $$('.mon', el).forEach(x => x.textContent = '(' + mon() + ')'); L.forEach((l, k) => calcL(k)); totales(); if (mon() === 'ARS') $('#cotizacion', el).focus(); };
+    $('#fecha', el).onchange = async () => { const d = await dolarDe(g('fecha')); if (d) { $('#cotizacion', el).value = d; L.forEach((l, k) => calcL(k)); totales(); } };
+    const addL = $('#addL', el); if (addL) addL.onclick = async () => { const x = await pickItem({ tipos:['mp','envase','interno'], titulo:'Agregar insumo a la orden' }); if (!x) return;
+      L.push({ _nuevo: true, item_id: x.id, entregas: [], entrega_total: false }); dibLineas(); const last = $$('[data-f="cantidad"]', el).pop(); last && last.focus(); };
+    dibLineas(); dibPagos(); verOrigen(); guard(verImp);
+    // ---------- eliminar
+    const del = $('#del', el); if (del) del.onclick = async () => { if (await confirmar(`¿Eliminar la orden completa (${L.filter(l => l.id).length} insumo/s)? También se borran sus valuaciones, entregas y entradas de stock.`, 'Eliminar')) guard(async () => {
+      if (P.id) chk(await sb.from('pedidos_compra').delete().eq('id', P.id)); else chk(await sb.from('compras').delete().eq('id', id));
+      close(); toast('Orden eliminada'); await recargarVal(); VISTAS._reloadCompras && VISTAS._reloadCompras(); }); };
+    // ---------- guardar
     const ok = $('#ok', el); if (ok) ok.onclick = () => guard(async () => {
-      if (!it) throw new Error('Elegí el insumo');
       const cot = num(g('cotizacion')); if (!cot) throw new Error('Falta el dólar del día (BNA)');
-      if (!num(g('cantidad'))) throw new Error('Falta la cantidad');
-      if (num(g('precio_unit')) == null) throw new Error('Falta el precio');
-      if (g('fecha_entrega') && !num(g('cant_recibida'))) throw new Error('Indicá la cantidad recibida');
+      if (!L.length) throw new Error('La orden no tiene insumos');
+      L.forEach((l, k) => { const n = L.length > 1 ? ` (insumo ${k + 1})` : '';
+        if (!l.item_id) throw new Error('Elegí el insumo' + n); if (!num(l.cantidad)) throw new Error('Falta la cantidad' + n); if (num(l.precio_unit) == null) throw new Error('Falta el precio' + n);
+        l.entregas.forEach((e, j) => { if (!e.fecha) throw new Error(`Falta la fecha de la entrega ${j + 1}${n}`); if (!(num(e.cantidad) > 0)) throw new Error(`Falta la cantidad recibida en la entrega ${j + 1}${n}`); });
+        if (l.entrega_total && !l.entregas.length) throw new Error('Marcaste entrega total sin registrar la entrega' + n); });
       let prov_id = null; const pn = g('prov').trim();
-      if (pn) {
-        let p = S.prov.find(x => x.nombre.toUpperCase() === pn.toUpperCase());
-        if (!p) { p = chk(await sb.from('proveedores').insert({ nombre: pn }).select().single()); S.prov.push(p); }
-        prov_id = p.id;
-      }
-      const rec = { item_id: it.id, proveedor_id: prov_id, fecha: g('fecha'), oc: g('oc') || null,
-        cantidad: num(g('cantidad')), cant_pedida: num(g('cant_pedida')), unid_pedida: g('unid_pedida') || null,
-        moneda: g('moneda'), precio_unit: num(g('precio_unit')), cotizacion: cot, condicion_pago: g('condicion_pago') || null,
-        fecha_estimada: g('fecha_estimada') || null, factura_nro: g('factura_nro') || null, lote_proveedor: g('lote_proveedor') || null,
-        fecha_entrega: g('fecha_entrega') || null, remito: g('remito') || null, cant_recibida: g('fecha_entrega') ? num(g('cant_recibida')) : null,
-        flete: num(g('flete'))||0, seguro: num(g('seguro'))||0, otros_gastos: num(g('otros_gastos'))||0,
-        origen_mercaderia: origenM, fecha_bl: null, deuda_proveedor: null, deuda_moneda: 'USD', importacion_id: null };
+      if (pn) { let p = S.prov.find(x => x.nombre.toUpperCase() === pn.toUpperCase());
+        if (!p) { p = chk(await sb.from('proveedores').insert({ nombre: pn }).select().single()); S.prov.push(p); } prov_id = p.id; }
+      const cab = { fecha: g('fecha'), proveedor_id: prov_id, oc: g('oc') || null, moneda: mon(), cotizacion: cot, condicion_pago: g('condicion_pago') || null, factura_nro: g('factura_nro') || null,
+        origen_mercaderia: origenM, importacion_id: null, importe_factura_total: origenM === 'nacional' ? num(g('importe_factura_total')) : null };
       if (origenM === 'importada') {
         let imp = impAct();
         if (!imp) {
           if (!g('imp_bl')) throw new Error('Completá la fecha de BL de la importación');
-          const nombreProv = g('prov').trim();
-          imp = chk(await sb.from('importaciones').insert({ empresa: (g('imp_emp').trim() || nombreProv || 'Sin empresa').toUpperCase(), proveedor_id: prov_id, pais: g('imp_pais').trim() || null,
-            descripcion: it.nombre, factura: g('imp_fact').trim() || rec.factura_nro, fecha_bl: g('imp_bl'), importe: num(g('imp_importe')) ?? Math.round(rec.precio_unit * rec.cantidad * 100) / 100,
-            moneda: g('imp_moneda') }).select('*').single());
+          imp = chk(await sb.from('importaciones').insert({ empresa: (g('imp_emp').trim() || pn || 'Sin empresa').toUpperCase(), proveedor_id: prov_id, pais: g('imp_pais').trim() || null,
+            descripcion: L.map(l => S.itemById[l.item_id].nombre).join(' + ').slice(0, 200), factura: g('imp_fact').trim() || cab.factura_nro, fecha_bl: g('imp_bl'),
+            importe: num(g('imp_importe')) ?? Math.round(neto() * 100) / 100, moneda: g('imp_moneda') }).select('*').single());
         } else if ((g('imp_bl') || null) !== (imp.fecha_bl || null)) chk(await sb.from('importaciones').update({ fecha_bl: g('imp_bl') || null }).eq('id', imp.id));
-        rec.importacion_id = imp.id;
+        cab.importacion_id = imp.id;
       }
       const pg = origenM === 'importada' ? [] : pagos.map(p => ({ fecha: p.fecha, importe: num(p.importe), moneda: p.moneda || 'USD', cotizacion: num(p.cotizacion), medio: (p.medio || '').trim() || null, nota: (p.nota || '').trim() || null }));
       pg.forEach((p, k) => { if (!p.fecha) throw new Error(`Pago ${k + 1}: falta la fecha`); if (!(p.importe > 0)) throw new Error(`Pago ${k + 1}: falta el importe`);
-        if (p.moneda !== rec.moneda && !p.cotizacion) throw new Error(`Pago ${k + 1}: indicá el dólar del día para convertir`); });
-      let cid = id;
-      if (id) chk(await sb.from('compras').update(rec).eq('id', id)); else cid = chk(await sb.from('compras').insert(rec).select('id').single()).id;
-      chk(await sb.from('pagos_compra').delete().eq('compra_id', cid));
-      if (pg.length) chk(await sb.from('pagos_compra').insert(pg.map(p => ({ ...p, compra_id: cid }))));
-      await sb.from('cotizaciones').upsert({ fecha: rec.fecha, valor: cot }, { onConflict:'fecha', ignoreDuplicates:true });
-      await recargarVal(); close(); toast('Compra guardada — precio actualizado');
+        if (p.moneda !== cab.moneda && !p.cotizacion) throw new Error(`Pago ${k + 1}: indicá el dólar del día para convertir`); });
+      let pid = P.id;
+      if (pid) chk(await sb.from('pedidos_compra').update(cab).eq('id', pid)); else pid = chk(await sb.from('pedidos_compra').insert({ ...cab, origen: P.origen || 'app' }).select('id').single()).id;
+      for (const b of borrados) chk(await sb.from('compras').delete().eq('id', b));
+      for (const l of L) {
+        const rec = { pedido_id: pid, item_id: l.item_id, proveedor_id: prov_id, fecha: cab.fecha, oc: cab.oc, moneda: cab.moneda, cotizacion: cot, condicion_pago: cab.condicion_pago, factura_nro: cab.factura_nro,
+          origen_mercaderia: origenM, importacion_id: cab.importacion_id, fecha_bl: null, deuda_proveedor: null, deuda_moneda: 'USD',
+          cantidad: num(l.cantidad), precio_unit: num(l.precio_unit), cant_pedida: num(l.cant_pedida), unid_pedida: l.unid_pedida || null,
+          fecha_estimada: l.fecha_estimada || null, lote_proveedor: l.lote_proveedor || null, entrega_total: !!l.entrega_total };
+        let cid = l.id;
+        if (cid) chk(await sb.from('compras').update(rec).eq('id', cid)); else cid = chk(await sb.from('compras').insert(rec).select('id').single()).id;
+        chk(await sb.from('entregas_compra').delete().eq('compra_id', cid));
+        if (l.entregas.length) chk(await sb.from('entregas_compra').insert(l.entregas.map(e => ({ compra_id: cid, fecha: e.fecha, cantidad: num(e.cantidad), remito: (e.remito || '').trim() || null,
+          flete: num(e.flete) || 0, seguro: num(e.seguro) || 0, otros_gastos: num(e.otros_gastos) || 0, nota: (e.nota || '').trim() || null }))));
+      }
+      chk(await sb.from('pagos_compra').delete().eq('pedido_id', pid));
+      if (pg.length) chk(await sb.from('pagos_compra').insert(pg.map(p => ({ ...p, pedido_id: pid }))));
+      await sb.from('cotizaciones').upsert({ fecha: cab.fecha, valor: cot }, { onConflict:'fecha', ignoreDuplicates:true });
+      await recargarVal(); close(); toast(`Orden guardada (${L.length} insumo${L.length > 1 ? 's' : ''}) — precios actualizados`);
       VISTAS._reloadCompras && VISTAS._reloadCompras();
     });
   });
@@ -2196,7 +2249,7 @@ INF.gasto = async el => {
   $('#d', el).onchange = load; $('#h', el).onchange = load; await load();
 };
 
-const estadoEntrega = r => r.fecha_entrega ? `<span class="badge b-ok">${fd(r.fecha_entrega)}</span>` : (r.origen === 'importacion' ? '<span class="badge b-gray">planilla</span>' : '<span class="badge b-warn">pendiente</span>');
+const estadoEntrega = r => (!r.entrega_total && Number(r.cant_recibida) > 0) ? `<span class="badge b-info" title="Entrega parcial: ${nf(r.cant_recibida,2)} de ${nf(r.cantidad,2)}">parcial ${nf(r.cant_recibida / r.cantidad * 100, 0)}%</span>` : (r.entrega_total || r.fecha_entrega) ? `<span class="badge b-ok">${fd(r.fecha_entrega)}</span>` : (r.origen === 'importacion' ? '<span class="badge b-gray">planilla</span>' : '<span class="badge b-warn">pendiente</span>');
 const estadoPago = r => r.fecha_pago ? `<span class="badge b-ok">${fd(r.fecha_pago)}</span>` : (r.origen === 'importacion' ? '' : '<span class="badge b-warn">pendiente</span>');
 
 async function detalleMPGasto(itemId, sub, todas, d, h){
@@ -2245,7 +2298,7 @@ async function detalleMPGasto(itemId, sub, todas, d, h){
 function detalleProvGasto(provId, sub, todas, d, h){
   const nombre = (S.prov.find(p => p.id === provId) || {}).nombre || 'Sin proveedor';
   const usdT = sub.reduce((s, r) => s + Number(r.total_usd || 0), 0);
-  const pendEnt = sub.filter(r => !r.fecha_entrega && r.origen !== 'importacion').length, pendPago = sub.filter(r => !r.fecha_pago && r.origen !== 'importacion').length;
+  const pendEnt = sub.filter(r => !r.entrega_total && r.origen !== 'importacion').length, pendPago = sub.filter(r => !r.fecha_pago && r.origen !== 'importacion').length;
   const porMP = {}; sub.forEach(r => { const k = r.item_id; porMP[k] = porMP[k] || { n:0, cant:0, usd:0 }; porMP[k].n++; porMP[k].cant += Number(r.cantidad || 0); porMP[k].usd += Number(r.total_usd || 0); });
   modal(`<h2>${esc(nombre)}</h2><p class="muted small" style="margin-top:-6px">Pedidos realizados del ${fd(d)} al ${fd(h)}</p>
     <div class="grid">
@@ -2906,7 +2959,7 @@ async function listarCopias(el){
 
 async function respaldo(){
   toast('Preparando respaldo…');
-  const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas','pagos_compra','importaciones','pagos_importacion','ventas_mensuales'];
+  const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas','pagos_compra','importaciones','pagos_importacion','ventas_mensuales','pedidos_compra','entregas_compra'];
   const hojas = {};
   for (const t of tablas) hojas[t] = await fetchAll(() => sb.from(t).select('*'));
   descargarXLSX('Respaldo_Uxell_Costos_' + hoy(), hojas, { sinEncabezado: true });
