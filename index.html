@@ -325,6 +325,7 @@ const RUTAS = [
 const RUTAS_F = [
   { id:'f-inicio',   ic:'🏠', t:'Inicio' },
   { id:'f-ventas',   ic:'🧾', t:'Ventas del mes' },
+  { id:'f-vendedores', ic:'👤', t:'Vendedores' },
   { id:'f-informes', ic:'📊', t:'Informes' },
   { id:'f-ajustes',  ic:'⚙️', t:'Ajustes' },
 ];
@@ -2670,6 +2671,264 @@ VISTAS['f-ventas'] = async app => {
 };
 
 let infFact = 'evo', evoFact = { cod: '', desde: null, hasta: null, pres: '' }, mixFact = { desde: null, hasta: null, q: '', soloAmbos: false };
+// =====================================================================
+//  FACTURACIÓN · LITROS POR VENDEDOR
+// =====================================================================
+const COL_VEND = ['#6b2fd6','#f5c518','#1f9d55','#d64545','#2b7bd6','#e8833a','#8e5cc9','#17a2b8','#7a7a7a','#c2185b','#5d4037','#9e9d24'];
+let vendF = { tab: 'rank', modo: 'mes', mes: null, anio: null, desde: null, hasta: null, otros: true, evoD: null, evoH: null, evoSel: null, cargaMes: null };
+const SIN_VEND = 'SV';
+async function datosVendedores(){
+  const [vs, vv] = await Promise.all([fetchAll(() => sb.from('vendedores').select('*').order('codigo')), fetchAll(() => sb.from('ventas_vendedor').select('id,periodo,vendedor_id,litros,nota').order('periodo'))]);
+  vv.forEach(x => { x.mes = x.periodo.slice(0,7); x.litros = Number(x.litros); });
+  return { vs, vv, byId: Object.fromEntries(vs.map(v => [v.id, v])), ult: vv.length ? vv[vv.length - 1].mes : mesActual() };
+}
+const esOtros = v => v && (v.codigo === SIN_VEND || v.codigo === '99');
+VISTAS['f-vendedores'] = async app => {
+  const D = await datosVendedores();
+  const tabs = [['rank','🏆 Ranking'],['evo','📈 Evolución'],['carga','✏️ Carga mensual'],['vend','👤 Vendedores']];
+  app.innerHTML = `<h1>Litros vendidos por vendedor</h1>
+    <div class="bar noprint" style="margin-bottom:10px"><div class="seg" id="vtab">${tabs.map(([k, t]) => `<button data-t="${k}" class="${vendF.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+    ${D.vv.length ? '' : `<div class="alert info">Todavía no hay datos cargados. ${factCarga() ? 'Andá a <b>Carga mensual</b> para importar el Excel o cargar un mes a mano.' : ''}</div>`}
+    <div id="vout"></div>`;
+  const pinta = () => { $$('#vtab button', app).forEach(b => b.classList.toggle('on', b.dataset.t === vendF.tab));
+    return ({ rank: VEND.rank, evo: VEND.evo, carga: VEND.carga, vend: VEND.vend })[vendF.tab]($('#vout', app), D, () => VISTAS['f-vendedores'](app)); };
+  $$('#vtab button', app).forEach(b => b.onclick = () => { vendF.tab = b.dataset.t; guard(pinta); });
+  await pinta();
+};
+const VEND = {};
+// ---------- ranking
+VEND.rank = async (el, D, reload) => {
+  vendF.mes = vendF.mes || D.ult; vendF.anio = vendF.anio || D.ult.slice(0,4);
+  vendF.desde = vendF.desde || mesMas(D.ult, -11); vendF.hasta = vendF.hasta || D.ult;
+  const anios = [...new Set(D.vv.map(x => x.mes.slice(0,4)))].sort().reverse(); if (!anios.length) anios.push(D.ult.slice(0,4));
+  const rango = () => vendF.modo === 'mes' ? [vendF.mes, vendF.mes] : vendF.modo === 'anio' ? [vendF.anio + '-01', vendF.anio + '-12'] : [vendF.desde, vendF.hasta];
+  const txtPer = () => { const [a, b] = rango(); return vendF.modo === 'mes' ? mesLargo(perIni(a)) : vendF.modo === 'anio' ? 'Año ' + vendF.anio : mesLargo(perIni(a)) + ' a ' + mesLargo(perIni(b)); };
+  setPrint('Facturación · Litros por vendedor', () => [['Período', txtPer()], ['Incluye "Otros" y sin vendedor', vendF.otros ? 'sí' : 'no']]);
+  el.innerHTML = `<div class="bar noprint" style="align-items:center">
+      <div class="seg" id="vm"><button data-m="mes">Mes</button><button data-m="anio">Año</button><button data-m="rango">Período</button></div>
+      <span id="vsel"></span>
+      <label class="small"><input type="checkbox" id="vot" style="width:auto" ${vendF.otros ? 'checked' : ''}> incluir "Otros" y sin vendedor</label>
+      <span class="grow"></span><button class="btn sec" id="xls">Excel</button><button class="btn sec" onclick="imprimir()">Imprimir</button></div><div id="r"></div>`;
+  const selector = () => { $$('#vm button', el).forEach(b => b.classList.toggle('on', b.dataset.m === vendF.modo));
+    const s = $('#vsel', el);
+    if (vendF.modo === 'mes') { s.innerHTML = `<button class="btn sec sm" id="mp">◀</button> <input type="month" id="vmes" value="${vendF.mes}" max="${D.ult}" style="max-width:170px"> <button class="btn sec sm" id="mn" ${vendF.mes >= D.ult ? 'disabled' : ''}>▶</button>`;
+      $('#vmes', el).onchange = e => { if (e.target.value) { vendF.mes = e.target.value; selector(); draw(); } };
+      $('#mp', el).onclick = () => { vendF.mes = mesMas(vendF.mes, -1); selector(); draw(); }; $('#mn', el).onclick = () => { vendF.mes = mesMas(vendF.mes, 1); selector(); draw(); }; }
+    else if (vendF.modo === 'anio') { s.innerHTML = `<select id="vanio" style="max-width:120px">${anios.map(a => `<option ${a === vendF.anio ? 'selected' : ''}>${a}</option>`).join('')}</select>`;
+      $('#vanio', el).onchange = e => { vendF.anio = e.target.value; draw(); }; }
+    else { s.innerHTML = `<label class="small">Desde</label> <input type="month" id="vd" value="${vendF.desde}" style="max-width:160px"> <label class="small">Hasta</label> <input type="month" id="vh" value="${vendF.hasta}" max="${D.ult}" style="max-width:160px">`;
+      $('#vd', el).onchange = e => { if (e.target.value) { vendF.desde = e.target.value; draw(); } }; $('#vh', el).onchange = e => { if (e.target.value) { vendF.hasta = e.target.value; draw(); } }; } };
+  $$('#vm button', el).forEach(b => b.onclick = () => { vendF.modo = b.dataset.m; selector(); draw(); });
+  $('#vot', el).onchange = e => { vendF.otros = e.target.checked; draw(); };
+  const suma = (a, b) => { const g = {}; D.vv.filter(x => x.mes >= a && x.mes <= b).forEach(x => { if (!vendF.otros && esOtros(D.byId[x.vendedor_id])) return; g[x.vendedor_id] = (g[x.vendedor_id] || 0) + x.litros; }); return g; };
+  let chart;
+  const draw = () => {
+    const [a, b] = rango(), g = suma(a, b), gAA = suma(mesMas(a, -12), mesMas(b, -12));
+    const nMeses = (() => { let n = 0; for (let m = a; m <= b && m <= D.ult; m = mesMas(m, 1)) n++; return n || 1; })();
+    const lista = Object.entries(g).map(([id, l]) => ({ v: D.byId[id], l, aa: gAA[id] || 0 })).filter(x => x.v && Math.abs(x.l) > 0.0005).sort((x, y) => y.l - x.l);
+    const tot = lista.reduce((s, x) => s + x.l, 0), totAA = Object.values(gAA).reduce((s, x) => s + x, 0);
+    const top = lista.find(x => !esOtros(x.v)) || lista[0];
+    const varTxt = (x, y) => y ? `<span style="color:${x >= y ? 'var(--ok)' : 'var(--bad)'}">${x >= y ? '▲' : '▼'} ${nf(Math.abs(x / y - 1) * 100, 1)}%</span>` : '<span class="muted">—</span>';
+    const med = k => ['🥇','🥈','🥉'][k] || (k + 1);
+    $('#r', el).innerHTML = !lista.length ? `<p class="muted" style="margin-top:12px">No hay litros cargados para ${esc(txtPer())}.</p>` : `
+      <div class="grid" style="margin:10px 0">
+        <div class="kpi" style="background:#fff8db"><div class="l">🏆 Vendió más · ${esc(txtPer())}</div><div class="v" style="font-size:20px">${esc(top.v.nombre)}</div><div class="l"><b>${nf(top.l, 0)} litros</b> · ${nf(tot ? top.l / tot * 100 : 0, 1)}% del total</div></div>
+        <div class="kpi"><div class="l">Litros totales</div><div class="v">${nf(tot, 0)}</div><div class="l">${varTxt(tot, totAA)} vs. mismo período del año anterior</div></div>
+        <div class="kpi"><div class="l">Vendedores con ventas</div><div class="v">${lista.filter(x => !esOtros(x.v)).length}</div><div class="l">${nMeses > 1 ? 'promedio ' + nf(tot / nMeses, 0) + ' litros por mes' : ''}</div></div>
+      </div>
+      <div class="card print-chart"><h2>Ranking de litros vendidos · ${esc(txtPer())}</h2><div class="chartbox" style="height:${Math.max(220, lista.length * 38 + 40)}px"><canvas id="chR"></canvas></div></div>
+      <div class="card"><div class="tw"><table><thead><tr><th>#</th><th>Vendedor</th><th class="n">Litros</th><th class="n">% del total</th>${nMeses > 1 ? '<th class="n">Promedio mensual</th>' : ''}<th class="n">Mismo período año anterior</th><th class="n">Variación</th></tr></thead><tbody>
+        ${lista.map((x, k) => `<tr class="click" data-v="${x.v.id}"><td>${med(k)}</td><td><b>${esc(x.v.nombre)}</b> <span class="small muted">${esc(x.v.codigo)}</span>${x.v.activo ? '' : ' <span class="badge b-gray">inactivo</span>'}</td>
+          <td class="n"><b>${nf(x.l, 0)}</b></td><td class="n">${nf(tot ? x.l / tot * 100 : 0, 1)}%</td>${nMeses > 1 ? `<td class="n">${nf(x.l / nMeses, 0)}</td>` : ''}<td class="n">${x.aa ? nf(x.aa, 0) : '—'}</td><td class="n">${varTxt(x.l, x.aa)}</td></tr>`).join('')}
+        <tr><td></td><td><b>TOTAL</b></td><td class="n"><b>${nf(tot, 0)}</b></td><td class="n">100%</td>${nMeses > 1 ? `<td class="n">${nf(tot / nMeses, 0)}</td>` : ''}<td class="n">${totAA ? nf(totAA, 0) : '—'}</td><td class="n">${varTxt(tot, totAA)}</td></tr></tbody></table></div>
+        <p class="small muted noprint">Tocá un vendedor para ver cómo evolucionaron sus ventas mes a mes.</p></div>`;
+    if (chart) chart.destroy(); chart = null;
+    if (lista.length) chart = new Chart($('#chR', el), { type:'bar', data:{ labels: lista.map(x => x.v.nombre), datasets:[{ label:'Litros', data: lista.map(x => Math.round(x.l)), backgroundColor: lista.map(x => x === top ? '#f5c518' : esOtros(x.v) ? '#bbb' : '#6b2fd6'), borderRadius:4 }] },
+      options:{ indexAxis:'y', maintainAspectRatio:false, plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ label: c => nf(c.raw, 0) + ' litros · ' + nf(tot ? c.raw / tot * 100 : 0, 1) + '%' } } },
+        scales:{ x:{ ticks:{ callback: v => nf(v, 0) } } } },
+      plugins:[{ id:'valores', afterDatasetsDraw(c){ const ctx = c.ctx; ctx.save(); ctx.font = '600 11px system-ui'; ctx.fillStyle = '#333'; ctx.textBaseline = 'middle';
+        c.getDatasetMeta(0).data.forEach((bar, i) => { const v = c.data.datasets[0].data[i]; const t = nf(v, 0) + ' lt'; const w = ctx.measureText(t).width;
+          const x = bar.x + 6 + w > c.chartArea.right ? bar.x - w - 6 : bar.x + 6; ctx.fillStyle = bar.x + 6 + w > c.chartArea.right ? '#fff' : '#333'; ctx.fillText(t, x, bar.y); }); ctx.restore(); } }] });
+    $$('[data-v]', el).forEach(tr => tr.onclick = () => { vendF.evoSel = [Number(tr.dataset.v)]; vendF.evoD = mesMas(D.ult, -23); vendF.evoH = D.ult; vendF.tab = 'evo'; guard(reload); });
+    $('#xls', el).onclick = () => descargarXLSX('Litros_por_vendedor', { Ranking: lista.map((x, k) => ({ Puesto: k + 1, Código: x.v.codigo, Vendedor: x.v.nombre, Litros: Math.round(x.l * 100) / 100, '% del total': Math.round((tot ? x.l / tot * 100 : 0) * 10) / 10, 'Mismo período año anterior': Math.round(x.aa * 100) / 100 })) },
+      { titulo: 'Litros vendidos por vendedor', filtros: [['Período', txtPer()]] });
+  };
+  selector(); draw();
+};
+// ---------- evolución
+VEND.evo = async (el, D) => {
+  vendF.evoD = vendF.evoD || mesMas(D.ult, -11); vendF.evoH = vendF.evoH || D.ult;
+  const tot = {}; D.vv.filter(x => x.mes >= vendF.evoD && x.mes <= vendF.evoH).forEach(x => tot[x.vendedor_id] = (tot[x.vendedor_id] || 0) + x.litros);
+  if (!vendF.evoSel || !vendF.evoSel.length) vendF.evoSel = Object.entries(tot).filter(([id]) => !esOtros(D.byId[id])).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id]) => Number(id));
+  const conVentas = D.vs.filter(v => D.vv.some(x => x.vendedor_id === v.id)).sort((a, b) => (tot[b.id] || 0) - (tot[a.id] || 0) || a.nombre.localeCompare(b.nombre));
+  setPrint('Facturación · Evolución de litros por vendedor', () => [['Desde', mesLargo(perIni(vendF.evoD))], ['Hasta', mesLargo(perIni(vendF.evoH))], ['Vendedores', vendF.evoSel.map(id => D.byId[id]?.nombre).join(', ')]]);
+  el.innerHTML = `<div class="bar noprint"><label class="small">Desde</label><input type="month" id="ed" value="${vendF.evoD}" style="max-width:160px"><label class="small">Hasta</label><input type="month" id="eh" value="${vendF.evoH}" max="${D.ult}" style="max-width:160px">
+      <div class="seg" id="evt"><button data-g="line" class="on">Líneas</button><button data-g="stack">Barras apiladas</button></div>
+      <span class="grow"></span><button class="btn sec" id="xls">Excel</button><button class="btn sec" onclick="imprimir()">Imprimir</button></div>
+    <div class="card noprint" style="padding:8px 12px"><span class="small"><b>Vendedores:</b></span> ${conVentas.map(v => `<label class="small" style="margin-right:10px;white-space:nowrap"><input type="checkbox" data-s="${v.id}" style="width:auto" ${vendF.evoSel.includes(v.id) ? 'checked' : ''}> ${esc(v.nombre)}</label>`).join('')}
+      <button class="btn ghost sm" id="sAll">todos</button><button class="btn ghost sm" id="sNone">ninguno</button></div><div id="r"></div>`;
+  let tipo = 'line', chart;
+  const draw = () => {
+    const meses = []; for (let m = vendF.evoD; m <= vendF.evoH; m = mesMas(m, 1)) meses.push(m);
+    const sel = conVentas.filter(v => vendF.evoSel.includes(v.id));
+    const val = {}; D.vv.forEach(x => { val[x.vendedor_id + '|' + x.mes] = (val[x.vendedor_id + '|' + x.mes] || 0) + x.litros; });
+    const serie = v => meses.map(m => Math.round(val[v.id + '|' + m] || 0));
+    const totM = meses.map(m => sel.reduce((s, v) => s + (val[v.id + '|' + m] || 0), 0));
+    $('#r', el).innerHTML = !sel.length ? '<p class="muted">Elegí al menos un vendedor.</p>' : `<div class="card print-chart" style="margin-top:10px"><h2>Litros vendidos por mes</h2><div class="chartbox" style="height:320px"><canvas id="chE"></canvas></div></div>
+      <div class="card"><div class="tw"><table><thead><tr><th>Mes</th>${sel.map(v => `<th class="n">${esc(v.nombre)}</th>`).join('')}<th class="n">Total</th><th>Vendió más</th></tr></thead><tbody>
+      ${meses.slice().reverse().map((m, i) => { const k = meses.length - 1 - i; const best = sel.filter(v => !esOtros(v)).reduce((b, v) => (val[v.id + '|' + m] || 0) > (b ? val[b.id + '|' + m] || 0 : 0) ? v : b, null);
+        return `<tr><td class="nowrap">${esc(mesLargo(perIni(m)))}</td>${sel.map(v => `<td class="n">${val[v.id + '|' + m] ? nf(val[v.id + '|' + m], 0) : '—'}</td>`).join('')}<td class="n"><b>${nf(totM[k], 0)}</b></td><td class="small">${best ? '🏆 ' + esc(best.nombre) : ''}</td></tr>`; }).join('')}
+      <tr><td><b>TOTAL</b></td>${sel.map(v => `<td class="n"><b>${nf(serie(v).reduce((s, x) => s + x, 0), 0)}</b></td>`).join('')}<td class="n"><b>${nf(totM.reduce((s, x) => s + x, 0), 0)}</b></td><td></td></tr></tbody></table></div></div>`;
+    if (chart) chart.destroy(); chart = null;
+    if (sel.length) chart = new Chart($('#chE', el), { type: tipo === 'line' ? 'line' : 'bar', data:{ labels: meses.map(m => nomMesC(m)),
+      datasets: sel.map((v, i) => ({ label: v.nombre, data: serie(v), borderColor: COL_VEND[i % COL_VEND.length], backgroundColor: COL_VEND[i % COL_VEND.length], tension:.2, pointRadius:2, borderWidth:2 })) },
+      options:{ maintainAspectRatio:false, plugins:{ legend:{ position:'bottom' }, tooltip:{ callbacks:{ label: c => c.dataset.label + ': ' + nf(c.raw, 0) + ' lt' } } },
+        scales:{ x:{ stacked: tipo === 'stack' }, y:{ stacked: tipo === 'stack', ticks:{ callback: v => nf(v, 0) } } } } });
+    $('#xls', el).onclick = () => descargarXLSX('Evolucion_litros_por_vendedor', { Evolución: meses.map(m => ({ Mes: m, ...Object.fromEntries(sel.map(v => [v.nombre, Math.round((val[v.id + '|' + m] || 0) * 100) / 100])) })) },
+      { titulo: 'Evolución de litros por vendedor', filtros: [['Desde', vendF.evoD], ['Hasta', vendF.evoH]] });
+  };
+  $$('[data-s]', el).forEach(c => c.onchange = () => { vendF.evoSel = $$('[data-s]', el).filter(x => x.checked).map(x => Number(x.dataset.s)); draw(); });
+  $('#sAll', el).onclick = () => { $$('[data-s]', el).forEach(x => x.checked = true); vendF.evoSel = conVentas.map(v => v.id); draw(); };
+  $('#sNone', el).onclick = () => { $$('[data-s]', el).forEach(x => x.checked = false); vendF.evoSel = []; draw(); };
+  $$('#evt button', el).forEach(b => b.onclick = () => { tipo = b.dataset.g; $$('#evt button', el).forEach(x => x.classList.toggle('on', x === b)); draw(); });
+  $('#ed', el).onchange = e => { if (e.target.value) { vendF.evoD = e.target.value; draw(); } };
+  $('#eh', el).onchange = e => { if (e.target.value) { vendF.evoH = e.target.value; draw(); } };
+  draw();
+};
+// ---------- carga mensual (a mano + importación)
+VEND.carga = async (el, D, reload) => {
+  const rw = factCarga();
+  vendF.cargaMes = vendF.cargaMes || D.ult;
+  const meses = [...new Set(D.vv.map(x => x.mes))].sort().reverse();
+  el.innerHTML = `${rw ? `<div class="card"><h2 style="margin-top:0">Importar desde Excel</h2>
+      <p class="small">Planilla con las columnas <b>Mes · Codvencom · Vendedor · Cantidad</b> (el mismo formato de "litros x vendedores"). Puede traer un mes o todos los meses juntos.</p>
+      <p class="small muted">Los meses que ya estaban cargados se <b>reemplazan</b> por lo del archivo. Los vendedores que no existían se crean solos. Las filas sin vendedor se cargan como "Sin vendedor asignado".</p>
+      <input type="file" id="vf" accept=".xls,.xlsx,.csv"><div id="vo"></div></div>` : '<div class="alert info">Tenés acceso de <b>solo consulta</b>: podés ver los datos pero no modificarlos.</div>'}
+    <div class="card"><div class="bar" style="align-items:center"><h2 style="margin:0">Litros del mes</h2><button class="btn sec sm" id="cp">◀</button><input type="month" id="cm" value="${vendF.cargaMes}" style="max-width:170px"><button class="btn sec sm" id="cn">▶</button>
+      <span class="grow"></span>${rw ? '<button class="btn bad sm" id="cdel">Eliminar este mes</button>' : ''}</div>
+      <div id="ct"></div></div>
+    <div class="card"><h2 style="margin-top:0">Meses cargados</h2><div class="tw" style="max-height:340px"><table><thead><tr><th>Mes</th><th class="n">Vendedores</th><th class="n">Litros</th><th>Vendió más</th></tr></thead><tbody>
+      ${meses.map(m => { const f = D.vv.filter(x => x.mes === m); const b = f.filter(x => !esOtros(D.byId[x.vendedor_id])).sort((x, y) => y.litros - x.litros)[0];
+        return `<tr class="click" data-m="${m}"><td>${esc(mesLargo(perIni(m)))}</td><td class="n">${f.length}</td><td class="n">${nf(f.reduce((s, x) => s + x.litros, 0), 0)}</td><td class="small">${b ? esc(D.byId[b.vendedor_id].nombre) + ' · ' + nf(b.litros, 0) : ''}</td></tr>`; }).join('') || '<tr><td colspan=4 class="muted">Sin datos</td></tr>'}</tbody></table></div></div>`;
+  let filas = [];
+  const tabla = () => {
+    const m = vendF.cargaMes, ex = D.vv.filter(x => x.mes === m);
+    filas = D.vs.filter(v => v.activo || ex.some(x => x.vendedor_id === v.id)).map(v => { const x = ex.find(y => y.vendedor_id === v.id); return { v, id: x?.id, litros: x ? x.litros : '', nota: x?.nota || '' }; })
+      .sort((a, b) => (Number(b.litros) || 0) - (Number(a.litros) || 0) || (esOtros(a.v) - esOtros(b.v)) || a.v.nombre.localeCompare(b.v.nombre));
+    const tot = () => filas.reduce((s, f) => s + (num(f.litros) || 0), 0);
+    $('#ct', el).innerHTML = `<div class="tw"><table><thead><tr><th>Código</th><th>Vendedor</th><th class="n">Litros vendidos</th><th>Nota</th></tr></thead><tbody>
+      ${filas.map((f, k) => `<tr><td>${esc(f.v.codigo)}</td><td>${esc(f.v.nombre)}${f.v.activo ? '' : ' <span class="badge b-gray">inactivo</span>'}</td>
+        <td class="n">${rw ? `<input inputmode="decimal" data-k="${k}" data-f="litros" value="${f.litros === '' ? '' : f.litros}" style="width:130px;text-align:right">` : nf(f.litros || 0, 0)}</td>
+        <td>${rw ? `<input data-k="${k}" data-f="nota" value="${esc(f.nota)}">` : esc(f.nota)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">No hay vendedores activos: agregalos en la solapa Vendedores.</td></tr>'}
+      <tr><td></td><td><b>TOTAL DEL MES</b></td><td class="n"><b id="ctot">${nf(tot(), 2)}</b></td><td></td></tr></tbody></table></div>
+      ${rw ? `<div class="row" style="margin-top:8px"><button class="btn sec sm" id="cadd">+ Agregar otro vendedor a este mes</button><span class="grow"></span><button class="btn" id="cok">Guardar ${esc(mesLargo(perIni(m)))}</button></div>
+        <p class="small muted">Dejar el casillero vacío = ese vendedor no tuvo ventas en el mes (si tenía un valor guardado, se borra).</p>` : ''}`;
+    $$('[data-k]', el).forEach(x => x.oninput = () => { filas[x.dataset.k][x.dataset.f] = x.value; $('#ctot', el).textContent = nf(tot(), 2); });
+    const ad = $('#cadd', el); if (ad) ad.onclick = () => editorVendedor(null, D, async () => { vendF.tab = 'carga'; await reload(); });
+    const ok = $('#cok', el); if (ok) ok.onclick = () => guard(async () => {
+      const per = perIni(m), up = [], del = [];
+      filas.forEach((f, k) => { const l = num(f.litros); if (f.litros !== '' && f.litros != null && l == null) throw new Error('Litros inválidos para ' + f.v.nombre);
+        if (l == null || l === 0) { if (f.id) del.push(f.id); } else up.push({ periodo: per, vendedor_id: f.v.id, litros: l, nota: (f.nota || '').trim() || null }); });
+      if (del.length) chk(await sb.from('ventas_vendedor').delete().in('id', del));
+      if (up.length) chk(await sb.from('ventas_vendedor').upsert(up, { onConflict: 'periodo,vendedor_id' }));
+      toast(`${mesLargo(per)} guardado · ${up.length} vendedores · ${nf(up.reduce((s, x) => s + x.litros, 0), 0)} litros`); vendF.tab = 'carga'; await reload(); });
+  };
+  const irMes = m => { vendF.cargaMes = m; $('#cm', el).value = m; tabla(); };
+  $('#cm', el).onchange = e => { if (e.target.value) irMes(e.target.value); };
+  $('#cp', el).onclick = () => irMes(mesMas(vendF.cargaMes, -1)); $('#cn', el).onclick = () => irMes(mesMas(vendF.cargaMes, 1));
+  $$('[data-m]', el).forEach(tr => tr.onclick = () => { irMes(tr.dataset.m); $('#cm', el).scrollIntoView({ behavior:'smooth', block:'center' }); });
+  const cd = $('#cdel', el); if (cd) cd.onclick = async () => { const m = vendF.cargaMes; const n = D.vv.filter(x => x.mes === m).length; if (!n) return toast('Ese mes no tiene datos', true);
+    if (await confirmar(`¿Eliminar los litros de los ${n} vendedores de ${mesLargo(perIni(m))}?`, 'Eliminar')) guard(async () => { chk(await sb.from('ventas_vendedor').delete().eq('periodo', perIni(m))); toast('Mes eliminado'); vendF.tab = 'carga'; await reload(); }); };
+  const vf = $('#vf', el); if (vf) vf.onchange = () => guard(() => importarVendedores(vf.files[0], $('#vo', el), D, async () => { vendF.tab = 'carga'; vendF.mes = null; await reload(); }));
+  tabla();
+};
+async function importarVendedores(file, out, D, onDone){
+  const wb = await leerExcel(file);
+  const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header:1, raw:true, defval:null });
+  const hi = aoa.findIndex(r => (r || []).some(x => /^(CODVENCOM|VENDEDOR)$/i.test(String(x || '').trim())));
+  if (hi < 0) throw new Error('No encontré las columnas "Codvencom" / "Vendedor". ¿Es la planilla de litros por vendedor?');
+  const h = aoa[hi].map(x => String(x || '').trim().toUpperCase()), ix = k => h.indexOf(k);
+  const iM = ix('MES'), iC = ix('CODVENCOM'), iV = ix('VENDEDOR'); let iL = ix('CANTIDAD'); if (iL < 0) iL = h.findIndex(x => /LITROS|CANT/.test(x));
+  if (iM < 0 || iL < 0 || (iC < 0 && iV < 0)) throw new Error('Faltan columnas: tiene que tener Mes, Codvencom (o Vendedor) y Cantidad');
+  const agg = new Map(), nuevos = new Map(); let malas = 0;
+  const porCod = Object.fromEntries(D.vs.map(v => [v.codigo, v])), porNom = Object.fromEntries(D.vs.map(v => [v.nombre.toUpperCase(), v]));
+  aoa.slice(hi + 1).forEach(r => { if (!r) return;
+    const mt = String(r[iM] ?? '').match(/(\d{1,2})\s*\/\s*(\d{4})/) || (r[iM] instanceof Date ? [null, String(r[iM].getMonth() + 1), String(r[iM].getFullYear())] : null);
+    const l = typeof r[iL] === 'number' ? r[iL] : numAR(r[iL]);
+    if (!mt || l == null) { if (r.some(x => x != null && x !== '')) malas++; return; }
+    let cod = iC >= 0 ? String(r[iC] ?? '').trim() : '', nom = iV >= 0 ? String(r[iV] ?? '').trim() : '';
+    if (/^\d$/.test(cod)) cod = '0' + cod;
+    if (!cod && !nom) { cod = SIN_VEND; nom = 'SIN VENDEDOR ASIGNADO'; }
+    let v = (cod && porCod[cod]) || (!cod && porNom[nom.toUpperCase()]);
+    const key = v ? 'v' + v.id : 'n' + (cod || nom.toUpperCase());
+    if (!v && !nuevos.has(key)) nuevos.set(key, { codigo: cod || ('N' + (nuevos.size + 1)), nombre: (nom || 'VENDEDOR ' + cod).toUpperCase() });
+    const per = `${mt[2]}-${mt[1].padStart(2, '0')}-01`, k = per + '|' + key;
+    const a = agg.get(k) || { periodo: per, key, v, litros: 0 }; a.litros += l; agg.set(k, a); });
+  const filas = [...agg.values()]; if (!filas.length) throw new Error('El archivo no tiene filas con datos');
+  const porMes = {}; filas.forEach(f => { const x = porMes[f.periodo] = porMes[f.periodo] || { n: 0, l: 0 }; x.n++; x.l += f.litros; });
+  const ya = new Set(D.vv.map(x => x.periodo));
+  const mesesF = Object.keys(porMes).sort(), reem = mesesF.filter(p => ya.has(p));
+  out.innerHTML = `<div class="card" style="margin-top:10px;background:#f7f3ff"><b>${filas.length} registros</b> · ${mesesF.length} mes(es): ${esc(mesLargo(mesesF[0]))} a ${esc(mesLargo(mesesF[mesesF.length - 1]))}
+      · ${nf(filas.reduce((s, f) => s + f.litros, 0), 0)} litros${malas ? ` · ${malas} filas sin mes o cantidad se saltean` : ''}
+      ${nuevos.size ? `<p class="small" style="margin:6px 0">Vendedores nuevos que se crean: ${[...nuevos.values()].map(n => `<span class="badge b-info">${esc(n.codigo)} · ${esc(n.nombre)}</span>`).join(' ')}</p>` : ''}
+      <p class="small" style="margin:6px 0">${reem.length ? `<span class="badge b-warn">${reem.length} mes(es) ya cargados se reemplazan</span> ` : ''}${mesesF.length - reem.length ? `<span class="badge b-ok">${mesesF.length - reem.length} mes(es) nuevos</span>` : ''}</p>
+      <div class="tw" style="max-height:220px"><table><thead><tr><th>Mes</th><th class="n">Vendedores</th><th class="n">Litros</th><th></th></tr></thead><tbody>
+      ${mesesF.slice().reverse().map(p => `<tr><td>${esc(mesLargo(p))}</td><td class="n">${porMes[p].n}</td><td class="n">${nf(porMes[p].l, 0)}</td><td>${ya.has(p) ? '<span class="badge b-warn">se reemplaza</span>' : '<span class="badge b-ok">nuevo</span>'}</td></tr>`).join('')}</tbody></table></div>
+      <div class="mfoot"><button class="btn" id="go">Importar</button></div></div>`;
+  $('#go', out).onclick = () => guard(async () => {
+    if (reem.length && !(await confirmar(`Se van a reemplazar ${reem.length} mes(es) que ya estaban cargados. ¿Seguir?`, 'Importar'))) return;
+    const btn = $('#go', out); btn.disabled = true; btn.textContent = 'Importando…';
+    const ids = {};
+    if (nuevos.size) { const cr = chk(await sb.from('vendedores').upsert([...nuevos.values()], { onConflict: 'codigo' }).select('id,codigo')); const byCod = Object.fromEntries(cr.map(x => [x.codigo, x.id])); nuevos.forEach((n, k) => ids[k] = byCod[n.codigo]); }
+    for (let i = 0; i < mesesF.length; i += 50) chk(await sb.from('ventas_vendedor').delete().in('periodo', mesesF.slice(i, i + 50)));
+    const lote = 'Excel ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const ins = filas.map(f => ({ periodo: f.periodo, vendedor_id: f.v ? f.v.id : ids[f.key], litros: Math.round(f.litros * 1000) / 1000, lote }));
+    for (let i = 0; i < ins.length; i += 500) chk(await sb.from('ventas_vendedor').insert(ins.slice(i, i + 500)));
+    toast(`Importado: ${ins.length} registros en ${mesesF.length} mes(es)${nuevos.size ? ' · ' + nuevos.size + ' vendedores nuevos' : ''}`); onDone && onDone(); });
+}
+// ---------- ABM de vendedores
+VEND.vend = async (el, D, reload) => {
+  const rw = factCarga();
+  const st = {}; D.vv.forEach(x => { const s = st[x.vendedor_id] = st[x.vendedor_id] || { n: 0, l: 0, ult: '' }; s.n++; s.l += x.litros; if (x.mes > s.ult) s.ult = x.mes; });
+  el.innerHTML = `<div class="card"><div class="bar"><h2 style="margin:0">Vendedores</h2><input class="grow" id="vq" placeholder="Buscar…">${rw ? '<button class="btn" id="vnew">+ Nuevo vendedor</button>' : ''}</div>
+    <div class="tw"><table><thead><tr><th>Código</th><th>Vendedor</th><th>Estado</th><th class="n">Meses con ventas</th><th class="n">Litros históricos</th><th>Último mes</th>${rw ? '<th></th>' : ''}</tr></thead><tbody id="vb"></tbody></table></div>
+    <p class="small muted">Un vendedor <b>inactivo</b> conserva su historia pero no aparece en la carga mensual. "Otros" y "Sin vendedor asignado" se pueden excluir del ranking.</p></div>`;
+  const draw = () => { const t = ($('#vq', el).value || '').trim().toUpperCase();
+    $('#vb', el).innerHTML = D.vs.filter(v => !t || (v.codigo + ' ' + v.nombre).toUpperCase().includes(t)).sort((a, b) => (b.activo - a.activo) || a.codigo.localeCompare(b.codigo, 'es', { numeric:true })).map(v => { const s = st[v.id] || { n: 0, l: 0, ult: '' };
+      return `<tr><td>${esc(v.codigo)}</td><td><b>${esc(v.nombre)}</b>${v.nota ? `<div class="small muted">${esc(v.nota)}</div>` : ''}</td><td>${v.activo ? '<span class="badge b-ok">activo</span>' : '<span class="badge b-gray">inactivo</span>'}</td>
+        <td class="n">${s.n || '—'}</td><td class="n">${s.l ? nf(s.l, 0) : '—'}</td><td>${s.ult ? esc(mesLargo(perIni(s.ult))) : '—'}</td>
+        ${rw ? `<td class="right nowrap"><button class="btn ghost sm" data-ed="${v.id}">✎ Editar</button><button class="btn ghost sm" data-dl="${v.id}">🗑</button></td>` : ''}</tr>`; }).join('') || '<tr><td colspan=7 class="muted">Sin vendedores</td></tr>';
+    $$('[data-ed]', el).forEach(b => b.onclick = () => editorVendedor(D.byId[b.dataset.ed], D, async () => { vendF.tab = 'vend'; await reload(); }));
+    $$('[data-dl]', el).forEach(b => b.onclick = () => borrarVendedor(D.byId[b.dataset.dl], st[b.dataset.dl], async () => { vendF.tab = 'vend'; await reload(); })); };
+  $('#vq', el).oninput = draw;
+  const nv = $('#vnew', el); if (nv) nv.onclick = () => editorVendedor(null, D, async () => { vendF.tab = 'vend'; await reload(); });
+  draw();
+};
+function editorVendedor(v, D, onDone){
+  modal(`<h2>${v ? 'Editar vendedor' : 'Nuevo vendedor'}</h2>
+    <div class="row"><div style="flex:0 1 120px"><label class="f">Código</label><input id="vc" value="${esc(v?.codigo || '')}" placeholder="ej. 26"></div>
+      <div style="flex:2 1 260px"><label class="f">Nombre</label><input id="vn" value="${esc(v?.nombre || '')}"></div></div>
+    <label class="f">Nota</label><input id="vno" value="${esc(v?.nota || '')}" placeholder="opcional (zona, fecha de ingreso…)">
+    <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="va" style="width:auto" ${!v || v.activo ? 'checked' : ''}> Activo (aparece en la carga mensual)</label>
+    <div class="mfoot"><button class="btn sec" data-close>Cancelar</button><button class="btn" id="ok">Guardar</button></div>`, (el, close) => {
+    if (!v) { const usados = D.vs.map(x => parseInt(x.codigo, 10)).filter(n => !isNaN(n) && n < 99); $('#vc', el).value = String((usados.length ? Math.max(...usados) : 0) + 1).padStart(2, '0'); }
+    $('#vn', el).focus();
+    $('#ok', el).onclick = () => guard(async () => {
+      const rec = { codigo: $('#vc', el).value.trim(), nombre: $('#vn', el).value.trim().toUpperCase(), nota: $('#vno', el).value.trim() || null, activo: $('#va', el).checked };
+      if (!rec.codigo) throw new Error('Falta el código'); if (!rec.nombre) throw new Error('Falta el nombre');
+      if (D.vs.some(x => x.codigo === rec.codigo && x.id !== v?.id)) throw new Error('Ya existe un vendedor con el código ' + rec.codigo);
+      if (v) chk(await sb.from('vendedores').update(rec).eq('id', v.id)); else chk(await sb.from('vendedores').insert(rec));
+      close(); toast(v ? 'Vendedor actualizado' : 'Vendedor agregado'); onDone && onDone(); }); });
+}
+function borrarVendedor(v, s, onDone){
+  if (!s || !s.n) return confirmar(`¿Eliminar a <b>${esc(v.nombre)}</b>?`, 'Eliminar').then(ok => ok && guard(async () => { chk(await sb.from('vendedores').delete().eq('id', v.id)); toast('Vendedor eliminado'); onDone(); }));
+  modal(`<h2>Eliminar vendedor</h2><p><b>${esc(v.nombre)}</b> tiene <b>${s.n} meses</b> con ventas cargadas (${nf(s.l, 0)} litros).</p>
+    <p class="small">Si lo eliminás se borra también toda su historia. Si solo dejó de vender, conviene marcarlo como <b>inactivo</b>: deja de aparecer en la carga pero sus litros siguen en las estadísticas.</p>
+    <div class="mfoot"><button class="btn sec" data-close>Cancelar</button>${v.activo ? '<button class="btn sec" id="inac">Marcar inactivo</button>' : ''}<button class="btn bad" id="del">Eliminar con su historia</button></div>`, (el, close) => {
+    const ia = $('#inac', el); if (ia) ia.onclick = () => guard(async () => { chk(await sb.from('vendedores').update({ activo: false }).eq('id', v.id)); close(); toast('Vendedor marcado como inactivo'); onDone(); });
+    $('#del', el).onclick = () => guard(async () => { chk(await sb.from('vendedores').delete().eq('id', v.id)); close(); toast('Vendedor y su historia eliminados'); onDone(); }); });
+}
+
 VISTAS['f-informes'] = async app => {
   const ult = await ultimoMesVentas();
   app.innerHTML = `<h1>Informes de facturación</h1><div class="seg" id="inf" style="margin-bottom:10px"><button data-i="evo">Evolución de un producto</button><button data-i="mix">Fabricado vs. Facturado</button></div><div id="out"></div>`;
@@ -2959,7 +3218,7 @@ async function listarCopias(el){
 
 async function respaldo(){
   toast('Preparando respaldo…');
-  const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas','pagos_compra','importaciones','pagos_importacion','ventas_mensuales','pedidos_compra','entregas_compra'];
+  const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas','pagos_compra','importaciones','pagos_importacion','ventas_mensuales','pedidos_compra','entregas_compra','vendedores','ventas_vendedor'];
   const hojas = {};
   for (const t of tablas) hojas[t] = await fetchAll(() => sb.from(t).select('*'));
   descargarXLSX('Respaldo_Uxell_Costos_' + hoy(), hojas, { sinEncabezado: true });
