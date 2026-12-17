@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Uxell Solo</title>
+<title>Uxell</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
@@ -352,7 +352,7 @@ async function router(){
   let id = (location.hash || '#inicio').slice(1);
   if (id.startsWith('f-') && !factVer()) { location.hash = 'inicio'; return; }
   pintarNav();
-  setPrint((id.startsWith('f-') ? 'Uxell Solo · Facturación · ' : 'Uxell Solo · Costos · ') + ((RUTAS.concat(RUTAS_F).find(r => r.id === id) || {}).t || ''));
+  setPrint((id.startsWith('f-') ? 'Uxell · Facturación · ' : 'Uxell · Costos · ') + ((RUTAS.concat(RUTAS_F).find(r => r.id === id) || {}).t || ''));
   const app = $('#app'); app.innerHTML = '<p class="muted">Cargando…</p>';
   const fn = VISTAS[id] || VISTAS.inicio;
   await guard(() => fn(app));
@@ -360,7 +360,7 @@ async function router(){
 }
 const VISTAS = {};
 // Encabezado de impresión y de Excel: logo, título y filtros elegidos
-let PRINT = { titulo: 'Uxell Solo', filtros: () => [] };
+let PRINT = { titulo: 'Uxell', filtros: () => [] };
 function setPrint(titulo, filtros){ PRINT = { titulo, filtros: filtros || (() => []) }; }
 const V = sel => { const e = $(sel); return e ? (e.value || '').trim() : ''; };
 const segTxt = sel => { const b = $(sel + ' button.on'); return b ? b.textContent.trim() : ''; };
@@ -3250,7 +3250,7 @@ async function respaldo(){
   const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas','pagos_compra','importaciones','pagos_importacion','ventas_mensuales','pedidos_compra','entregas_compra','vendedores','ventas_vendedor'];
   const hojas = {};
   for (const t of tablas) hojas[t] = await fetchAll(() => sb.from(t).select('*'));
-  descargarXLSX('Respaldo_Uxell_Solo_' + hoy(), hojas, { sinEncabezado: true });
+  descargarXLSX('Respaldo_Uxell_' + hoy(), hojas, { sinEncabezado: true });
 }
 
 // =====================================================================
@@ -3258,7 +3258,7 @@ async function respaldo(){
 // =====================================================================
 function pantallaLogin(msg){
   $('#nav').classList.add('hidden'); $('#hdrUser').classList.add('hidden'); $('#hdrDolar').classList.add('hidden');
-  $('#app').innerHTML = `<div class="login card"><div style="background:#000;border-radius:12px;padding:14px;text-align:center;margin-bottom:12px"><img src="logo.png" alt="Üxell Pinturas" style="height:90px"></div><h1>Uxell Solo · Ingresar</h1>${msg ? `<div class="alert">${msg}</div>` : ''}
+  $('#app').innerHTML = `<div class="login card"><div style="background:#000;border-radius:12px;padding:14px;text-align:center;margin-bottom:12px"><img src="logo.png" alt="Üxell Pinturas" style="height:90px"></div><h1>Uxell · Ingresar</h1>${msg ? `<div class="alert">${msg}</div>` : ''}
     <label class="f">Email</label><input type="email" id="em" autocomplete="username">
     <label class="f" style="margin-top:8px">Contraseña</label><input type="password" id="pw" autocomplete="current-password">
     <div class="row" style="margin-top:12px"><button class="btn" id="in">Ingresar</button><button class="btn sec" id="reg">Crear cuenta</button></div>

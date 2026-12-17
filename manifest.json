@@ -1,6 +1,6 @@
 {
-  "name": "Uxell Solo",
-  "short_name": "Uxell Solo",
+  "name": "Uxell",
+  "short_name": "Uxell",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#000000",
