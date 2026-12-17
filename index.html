@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Uxell Costos</title>
+<title>Uxell Solo</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
@@ -136,6 +136,8 @@ tr.click:hover td{background:#faf8fe}
   .dash>.card{margin-bottom:8px!important}
 }
 .mide-ancho table{width:max-content!important}
+.mide-print .bar,.mide-print .noprint,.mide-print .seg{display:none!important}
+@media print{.print-chart1{break-inside:avoid;border:0!important}.print-chart1,.print-chart1 .chartbox{width:1027px!important;max-width:none!important}}
 .mide-ancho td,.mide-ancho th{max-width:240px;white-space:normal}
 .dash{display:grid;gap:12px;grid-template-columns:1fr}
 @media(min-width:900px){.dash{grid-template-columns:1fr 1fr}.dash .full{grid-column:1/-1}}
@@ -350,7 +352,7 @@ async function router(){
   let id = (location.hash || '#inicio').slice(1);
   if (id.startsWith('f-') && !factVer()) { location.hash = 'inicio'; return; }
   pintarNav();
-  setPrint((id.startsWith('f-') ? 'Uxell Facturación · ' : 'Uxell Costos · ') + ((RUTAS.concat(RUTAS_F).find(r => r.id === id) || {}).t || ''));
+  setPrint((id.startsWith('f-') ? 'Uxell Solo · Facturación · ' : 'Uxell Solo · Costos · ') + ((RUTAS.concat(RUTAS_F).find(r => r.id === id) || {}).t || ''));
   const app = $('#app'); app.innerHTML = '<p class="muted">Cargando…</p>';
   const fn = VISTAS[id] || VISTAS.inicio;
   await guard(() => fn(app));
@@ -358,7 +360,7 @@ async function router(){
 }
 const VISTAS = {};
 // Encabezado de impresión y de Excel: logo, título y filtros elegidos
-let PRINT = { titulo: 'Uxell Costos', filtros: () => [] };
+let PRINT = { titulo: 'Uxell Solo', filtros: () => [] };
 function setPrint(titulo, filtros){ PRINT = { titulo, filtros: filtros || (() => []) }; }
 const V = sel => { const e = $(sel); return e ? (e.value || '').trim() : ''; };
 const segTxt = sel => { const b = $(sel + ' button.on'); return b ? b.textContent.trim() : ''; };
@@ -399,17 +401,29 @@ function prepararImpresion(){
   app.classList.remove('mide-ancho');
   const nat = Math.max(0, ...anchos.map(a => a.w));
   let horizontal = nat > HOJA.vert / 0.85;
+  // si arriba del primer gráfico hay poco contenido, el gráfico va en la primera hoja (apaisada) y no deja una hoja casi vacía
+  const graficos = visibles('canvas').map(c => ({ c, ch: window.Chart && Chart.getChart(c) })).filter(x => x.ch);
+  let primero = null;
+  if (graficos.length) {
+    app.classList.add('mide-print');
+    const g0 = graficos[0].c, card0 = g0.closest('.card'), box0 = g0.closest('.chartbox') || g0.parentElement;
+    const cont0 = card0 && !$('table', card0) ? card0 : box0;
+    const antes = cont0.getBoundingClientRect().top - app.getBoundingClientRect().top;
+    app.classList.remove('mide-print');
+    if (antes < 340) { horizontal = true; primero = { cont: cont0, alto: Math.max(360, 718 - 150 - antes) }; }
+  }
   const util = horizontal ? HOJA.horiz : HOJA.vert;
   anchos.forEach(({ tw, w }) => { if (w > util) { const z = Math.max(0.55, util / w); restaurar.push(() => tw.style.zoom = ''); tw.style.zoom = z; } });
   // gráficos: hoja horizontal entera
-  const graficos = visibles('canvas').map(c => ({ c, ch: window.Chart && Chart.getChart(c) })).filter(x => x.ch);
   graficos.forEach(({ c, ch }) => {
     const box = c.closest('.chartbox') || c.parentElement, card = c.closest('.card');
     const cont = card && !$('table', card) ? card : box;
-    cont.classList.add('print-chart'); const prev = box.getAttribute('style') || '';
-    box.style.width = (HOJA.horiz - 20) + 'px'; box.style.height = (HOJA.alto - (cont === card ? 40 : 0)) + 'px';
-    ch.resize(HOJA.horiz - 20, HOJA.alto - (cont === card ? 40 : 0));
-    restaurar.push(() => { cont.classList.remove('print-chart'); box.setAttribute('style', prev); ch.resize(); });
+    const esPrimero = primero && primero.cont === cont, clase = esPrimero ? 'print-chart1' : 'print-chart';
+    const alto = (esPrimero ? primero.alto : HOJA.alto) - (cont === card ? 40 : 0);
+    cont.classList.add(clase); const prev = box.getAttribute('style') || '';
+    box.style.width = (HOJA.horiz - 20) + 'px'; box.style.height = alto + 'px';
+    ch.resize(HOJA.horiz - 20, alto);
+    restaurar.push(() => { cont.classList.remove(clase); box.setAttribute('style', prev); ch.resize(); });
   });
   let st = $('#printStyle'); if (!st) { st = document.createElement('style'); st.id = 'printStyle'; document.head.appendChild(st); }
   st.textContent = `@page{size:A4 ${horizontal ? 'landscape' : 'portrait'};margin:10mm}@page apaisada{size:A4 landscape;margin:10mm}`;
@@ -2489,21 +2503,37 @@ async function excelProduccion(desde, hastaExcl, titulo, sufijo){
   XLSX.writeFile(wb, `Uxell_Partidas_fabricadas_${sufijo}.xlsx`);
 }
 
+function formatearHoja(ws, fila0){
+  if (!ws['!ref']) return;
+  const R = XLSX.utils.decode_range(ws['!ref']), anchos = [];
+  for (let r = fila0; r <= R.e.r; r++) for (let c = R.s.c; c <= R.e.c; c++) {
+    const a = XLSX.utils.encode_cell({ r, c }), cel = ws[a]; if (!cel) continue;
+    if (r > fila0 && cel.t === 's' && /^\d{4}-\d{2}-\d{2}$/.test(cel.v)) { const [y, m, d] = cel.v.split('-').map(Number); cel.t = 'n'; cel.v = (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; cel.z = 'dd/mm/yyyy'; delete cel.w; }
+    else if (r > fila0 && cel.t === 's' && /^\d{2}\/\d{2}\/\d{4}$/.test(cel.v)) { const [d, m, y] = cel.v.split('/').map(Number); cel.t = 'n'; cel.v = (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; cel.z = 'dd/mm/yyyy'; delete cel.w; }
+    else if (r > fila0 && cel.t === 's' && /^\d{4}-\d{2}$/.test(cel.v)) { const [y, m] = cel.v.split('-').map(Number); cel.t = 'n'; cel.v = (Date.UTC(y, m - 1, 1) - Date.UTC(1899, 11, 30)) / 864e5; cel.z = 'mm/yyyy'; delete cel.w; }
+    else if (r > fila0 && cel.t === 'n' && !cel.z) { const v = Math.abs(cel.v); cel.z = Number.isInteger(cel.v) ? '#,##0' : (v < 10 && Math.round(v * 100) !== v * 100) ? '#,##0.0000' : '#,##0.00'; }
+    const largo = cel.z === 'dd/mm/yyyy' ? 10 : cel.z === 'mm/yyyy' ? 8 : cel.t === 'n' ? String(Math.round(cel.v)).length + 6 : String(cel.v ?? '').length;
+    anchos[c] = Math.max(anchos[c] || 8, Math.min(50, largo + 2));
+  }
+  ws['!cols'] = anchos.map(w => ({ wch: w || 10 }));
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: fila0, c: R.s.c }, e: { r: R.e.r, c: R.e.c } }) };
+}
 function descargarXLSX(nombre, hojas, opc = {}){
   const wb = XLSX.utils.book_new();
   const f = opc.filtros || filtrosLista(), titulo = opc.titulo || PRINT.titulo;
   Object.entries(hojas).forEach(([n, rows]) => {
     let ws;
-    if (opc.sinEncabezado) ws = XLSX.utils.json_to_sheet(rows);
+    if (opc.sinEncabezado) { ws = XLSX.utils.json_to_sheet(rows); if (rows.length) formatearHoja(ws, 0); }
     else {
       ws = XLSX.utils.aoa_to_sheet([[`ÜXELL PINTURAS — ${titulo}`], [`Emitido el ${fd(hoy())} · Dólar BNA ${S.dolar ? nf(S.dolar,2) : '—'}`],
         [f.length ? 'Filtros: ' + f.map(([k, v]) => `${k}: ${v}`).join(' · ') : 'Sin filtros'], []]);
-      XLSX.utils.sheet_add_json(ws, rows, { origin: 'A5' });
-      const cols = Object.keys(rows[0] || {}); ws['!cols'] = cols.map(c => ({ wch: Math.max(10, Math.min(45, c.length + 4)) }));
+      if (rows.length) { XLSX.utils.sheet_add_json(ws, rows, { origin: 'A5' }); formatearHoja(ws, 4); }
+      else XLSX.utils.sheet_add_aoa(ws, [['Sin datos para los filtros elegidos']], { origin: 'A5' });
+      if (ws['!cols'] && ws['!cols'][0]) ws['!cols'][0].wch = Math.max(ws['!cols'][0].wch, 12);
     }
-    XLSX.utils.book_append_sheet(wb, ws, n.slice(0,31));
+    XLSX.utils.book_append_sheet(wb, ws, n.replace(/[\\\/\?\*\[\]:]/g, '-').slice(0,31));
   });
-  XLSX.writeFile(wb, nombre + '.xlsx');
+  XLSX.writeFile(wb, nombre.replace(/[\\\/:*?"<>|]+/g, '_') + '.xlsx');
 }
 
 // =====================================================================
@@ -2518,7 +2548,7 @@ VISTAS.config = async app => {
       <p><button class="btn sec sm" id="pvModelo">⬇ Descargar modelo con los productos registrados</button> <span class="small muted">trae todos los productos con su último precio cargado: completás la columna de precio y lo volvés a subir acá.</span></p>
       <div class="row"><div><label class="f">Mes</label><input type="month" id="pvMes" value="${mesActual()}"></div><div><label class="f">Archivo Excel</label><input type="file" id="pvFile" accept=".xlsx,.xls,.csv"></div></div><div id="pvOut"></div></div>` : ''}
     ${isAdmin() && !S.items.length ? `<div class="card" style="border:2px solid var(--accent)"><h2 style="margin-top:0">Carga inicial de datos</h2>
-      <p class="small">La base está vacía. Elegí el archivo <b>carga_inicial.json</b> (está en la carpeta <i>Uxell Canvas › Uxell Costos › import</i>) para cargar insumos, recetas, compras y todas las partidas de las planillas. Tarda unos minutos: no cierres la página.</p>
+      <p class="small">La base está vacía. Elegí el archivo <b>carga_inicial.json</b> para cargar insumos, recetas, compras y todas las partidas de las planillas. Tarda unos minutos: no cierres la página.</p>
       <input type="file" id="ciFile" accept=".json"><div id="ciOut"></div></div>` : ''}
     ${isAdmin() ? `<div class="card"><h2 style="margin-top:0">Importar planilla mensual de partidas</h2>
       <p class="small muted">Para sumar meses que faltan (por ej. septiembre y octubre 2026). Elegí el archivo "PARTIDAS FABRICADAS …xlsx". Las partidas que ya existen no se duplican. No mueven stock.</p>
@@ -2605,8 +2635,7 @@ VISTAS['f-inicio'] = async app => {
   const tablaTop = (lista, col) => lista.length ? `<div class="minitw"><table><thead><tr><th>#</th><th>Producto</th><th class="n">${col === 'u' ? 'Unidades' : 'Litros'}</th><th class="n">${col === 'u' ? 'Litros' : '% del mes'}</th></tr></thead><tbody>
       ${lista.map((x, k) => `<tr class="click" data-p="${esc(x.cod)}"><td>${k + 1}</td><td><b>${esc(x.cod)}</b> <span class="small">${esc(x.nombre)}</span></td><td class="n">${nf(col === 'u' ? x.unidades : x.litros, 0)}</td><td class="n">${col === 'u' ? nf(x.litros, 0) : nf(act.litros ? x.litros / act.litros * 100 : 0, 1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
     : '<p class="muted small">Sin ventas en esta presentación.</p>';
-  app.innerHTML = `<div class="hero" style="background:#000;color:#fff;border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:16px;margin-bottom:12px">
-      <img src="logo.png" style="height:44px"><div><div style="font-size:20px;font-weight:700">Facturación</div><div class="s small" style="opacity:.8">Litros vendidos según el sistema BAS · ${factCarga() ? 'carga' : 'solo consulta'}</div></div></div>
+  app.innerHTML = `<div class="hero"><img src="logo.png" alt="Üxell"><div><div class="t">Tablero de facturación${factCarga() ? '' : ' <span class="badge b-gray" style="vertical-align:middle">Solo consulta</span>'}</div><div class="s">Hola ${esc(S.perfil.nombre || '')} · ${new Date().toLocaleDateString('es-AR', { weekday:'long', day:'numeric', month:'long' })}</div><div class="s" style="font-size:11px;opacity:.7;margin-top:4px">Powered by Facundo Maneglia</div></div></div>
     <div class="bar noprint" style="margin-bottom:10px;align-items:center"><b>Mes a visualizar</b>
       <button class="btn sec sm" id="mPrev">◀</button><input type="month" id="mesTab" value="${mesSel}" max="${ult}" style="max-width:180px"><button class="btn sec sm" id="mNext" ${esUlt ? 'disabled' : ''}>▶</button>
       ${esUlt ? '' : '<button class="btn sm" id="mHoy">Último mes cargado</button>'}</div>
@@ -2736,7 +2765,7 @@ VEND.rank = async (el, D, reload) => {
         <div class="kpi"><div class="l">Litros totales</div><div class="v">${nf(tot, 0)}</div><div class="l">${varTxt(tot, totAA)} vs. mismo período del año anterior</div></div>
         <div class="kpi"><div class="l">Vendedores con ventas</div><div class="v">${lista.filter(x => !esOtros(x.v)).length}</div><div class="l">${nMeses > 1 ? 'promedio ' + nf(tot / nMeses, 0) + ' litros por mes' : ''}</div></div>
       </div>
-      <div class="card print-chart"><h2>Ranking de litros vendidos · ${esc(txtPer())}</h2><div class="chartbox" style="height:${Math.max(220, lista.length * 38 + 40)}px"><canvas id="chR"></canvas></div></div>
+      <div class="card"><h2>Ranking de litros vendidos · ${esc(txtPer())}</h2><div class="chartbox" style="height:${Math.max(220, lista.length * 38 + 40)}px"><canvas id="chR"></canvas></div></div>
       <div class="card"><div class="tw"><table><thead><tr><th>#</th><th>Vendedor</th><th class="n">Litros</th><th class="n">% del total</th>${nMeses > 1 ? '<th class="n">Promedio mensual</th>' : ''}<th class="n">Mismo período año anterior</th><th class="n">Variación</th></tr></thead><tbody>
         ${lista.map((x, k) => `<tr class="click" data-v="${x.v.id}"><td>${med(k)}</td><td><b>${esc(x.v.nombre)}</b> <span class="small muted">${esc(x.v.codigo)}</span>${x.v.activo ? '' : ' <span class="badge b-gray">inactivo</span>'}</td>
           <td class="n"><b>${nf(x.l, 0)}</b></td><td class="n">${nf(tot ? x.l / tot * 100 : 0, 1)}%</td>${nMeses > 1 ? `<td class="n">${nf(x.l / nMeses, 0)}</td>` : ''}<td class="n">${x.aa ? nf(x.aa, 0) : '—'}</td><td class="n">${varTxt(x.l, x.aa)}</td></tr>`).join('')}
@@ -2774,7 +2803,7 @@ VEND.evo = async (el, D) => {
     const val = {}; D.vv.forEach(x => { val[x.vendedor_id + '|' + x.mes] = (val[x.vendedor_id + '|' + x.mes] || 0) + x.litros; });
     const serie = v => meses.map(m => Math.round(val[v.id + '|' + m] || 0));
     const totM = meses.map(m => sel.reduce((s, v) => s + (val[v.id + '|' + m] || 0), 0));
-    $('#r', el).innerHTML = !sel.length ? '<p class="muted">Elegí al menos un vendedor.</p>' : `<div class="card print-chart" style="margin-top:10px"><h2>Litros vendidos por mes</h2><div class="chartbox" style="height:320px"><canvas id="chE"></canvas></div></div>
+    $('#r', el).innerHTML = !sel.length ? '<p class="muted">Elegí al menos un vendedor.</p>' : `<div class="card" style="margin-top:10px"><h2>Litros vendidos por mes</h2><div class="chartbox" style="height:320px"><canvas id="chE"></canvas></div></div>
       <div class="card"><div class="tw"><table><thead><tr><th>Mes</th>${sel.map(v => `<th class="n">${esc(v.nombre)}</th>`).join('')}<th class="n">Total</th><th>Vendió más</th></tr></thead><tbody>
       ${meses.slice().reverse().map((m, i) => { const k = meses.length - 1 - i; const best = sel.filter(v => !esOtros(v)).reduce((b, v) => (val[v.id + '|' + m] || 0) > (b ? val[b.id + '|' + m] || 0 : 0) ? v : b, null);
         return `<tr><td class="nowrap">${esc(mesLargo(perIni(m)))}</td>${sel.map(v => `<td class="n">${val[v.id + '|' + m] ? nf(val[v.id + '|' + m], 0) : '—'}</td>`).join('')}<td class="n"><b>${nf(totM[k], 0)}</b></td><td class="small">${best ? '🏆 ' + esc(best.nombre) : ''}</td></tr>`; }).join('')}
@@ -3221,7 +3250,7 @@ async function respaldo(){
   const tablas = ['mp_base','items','proveedores','cotizaciones','compras','valuaciones','recetas','receta_lineas','partidas','partida_insumos','partida_envases','movimientos_stock','gastos_mes','conceptos_gasto','gastos_fabrica','precios_venta','planes_produccion','plan_lineas','pagos_compra','importaciones','pagos_importacion','ventas_mensuales','pedidos_compra','entregas_compra','vendedores','ventas_vendedor'];
   const hojas = {};
   for (const t of tablas) hojas[t] = await fetchAll(() => sb.from(t).select('*'));
-  descargarXLSX('Respaldo_Uxell_Costos_' + hoy(), hojas, { sinEncabezado: true });
+  descargarXLSX('Respaldo_Uxell_Solo_' + hoy(), hojas, { sinEncabezado: true });
 }
 
 // =====================================================================
@@ -3229,7 +3258,7 @@ async function respaldo(){
 // =====================================================================
 function pantallaLogin(msg){
   $('#nav').classList.add('hidden'); $('#hdrUser').classList.add('hidden'); $('#hdrDolar').classList.add('hidden');
-  $('#app').innerHTML = `<div class="login card"><div style="background:#000;border-radius:12px;padding:14px;text-align:center;margin-bottom:12px"><img src="logo.png" alt="Üxell Pinturas" style="height:90px"></div><h1>Uxell Costos · Ingresar</h1>${msg ? `<div class="alert">${msg}</div>` : ''}
+  $('#app').innerHTML = `<div class="login card"><div style="background:#000;border-radius:12px;padding:14px;text-align:center;margin-bottom:12px"><img src="logo.png" alt="Üxell Pinturas" style="height:90px"></div><h1>Uxell Solo · Ingresar</h1>${msg ? `<div class="alert">${msg}</div>` : ''}
     <label class="f">Email</label><input type="email" id="em" autocomplete="username">
     <label class="f" style="margin-top:8px">Contraseña</label><input type="password" id="pw" autocomplete="current-password">
     <div class="row" style="margin-top:12px"><button class="btn" id="in">Ingresar</button><button class="btn sec" id="reg">Crear cuenta</button></div>
