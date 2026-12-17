@@ -177,7 +177,7 @@ tr.click:hover td{background:#faf8fe}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script>
 // =====================================================================
-//  CONFIGURACIÓN — completar con los datos del proyecto Supabase de Uxell
+//  CONFIGURACIÓN
 // =====================================================================
 const SUPABASE_URL = 'https://rgvahqfdybonjwroqwsp.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_JgkZSgclP3J2m1Twoaf-oQ_FBGtJvo7';
@@ -3261,7 +3261,7 @@ sb.auth.onAuthStateChange((ev) => { if (ev === 'PASSWORD_RECOVERY') {
   modal(`<h2>Nueva contraseña</h2><input type="password" id="np"><div class="mfoot"><button class="btn" id="ok">Guardar</button></div>`, (el, close) => {
     $('#ok', el).onclick = () => guard(async () => { chk(await sb.auth.updateUser({ password: $('#np', el).value })); close(); toast('Contraseña actualizada'); }); });
 }});
-if (SUPABASE_URL.includes('TU-PROYECTO')) $('#app').innerHTML = '<div class="login card"><h1>Falta configurar</h1><p>Completá SUPABASE_URL y SUPABASE_ANON_KEY al principio del archivo.</p></div>';
+if (SUPABASE_URL.includes('TU-PROYECTO')) $('#app').innerHTML = '<div class="login card"><h1>Falta configurar</h1><p>Contactá al administrador del sistema.</p></div>';
 else iniciar();
 </script>
 </body>

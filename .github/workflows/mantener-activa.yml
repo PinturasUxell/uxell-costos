@@ -10,7 +10,7 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Registrar actividad en Supabase
+      - name: Registrar actividad
         run: |
           curl -fsS -X POST "https://rgvahqfdybonjwroqwsp.supabase.co/rest/v1/rpc/latido" \
             -H "apikey: sb_publishable_JgkZSgclP3J2m1Twoaf-oQ_FBGtJvo7" \
